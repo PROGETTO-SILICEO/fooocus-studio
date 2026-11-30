@@ -33,7 +33,9 @@ A lightweight, **zero-Python** image and video generation studio inspired by Foo
 
 ## No GPU? Run Free on Google Colab (Tesla T4)
 
-Click **Open in Colab** above to run [`notebooks/Fooocus_Studio_Colab.ipynb`](notebooks/Fooocus_Studio_Colab.ipynb):
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/PROGETTO-SILICEO/fooocus-studio/blob/main/notebooks/Fooocus_Studio_Colab.ipynb)
+
+Click **Open in Colab** above to launch [`Fooocus_Studio_Colab.ipynb` directly on Google Colab](https://colab.research.google.com/github/PROGETTO-SILICEO/fooocus-studio/blob/main/notebooks/Fooocus_Studio_Colab.ipynb):
 1. Select **Runtime → Change runtime type → T4 GPU**.
 2. Run the setup cells (compiles `stable-diffusion.cpp` + `fooocus-studio` with CUDA).
 3. Open the generated `trycloudflare.com` URL and download models with 1 click from the UI.

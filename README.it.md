@@ -31,7 +31,9 @@ Progettato e validato empiricamente su hardware modesto: **8 GB VRAM** (es. NVID
 
 ## Non hai una GPU? Provalo gratis su Google Colab
 
-Apri il notebook [`notebooks/Fooocus_Studio_Colab.ipynb`](notebooks/Fooocus_Studio_Colab.ipynb):
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/PROGETTO-SILICEO/fooocus-studio/blob/main/notebooks/Fooocus_Studio_Colab.ipynb)
+
+Apri [`Fooocus_Studio_Colab.ipynb` direttamente su Google Colab](https://colab.research.google.com/github/PROGETTO-SILICEO/fooocus-studio/blob/main/notebooks/Fooocus_Studio_Colab.ipynb):
 1. Imposta **Runtime → Cambia tipo di runtime → GPU T4**.
 2. Esegui le celle di setup (compila `stable-diffusion.cpp` + `fooocus-studio` con CUDA).
 3. Apri il link pubblico temporaneo `trycloudflare.com` e scarica i modelli con 1 clic dalla UI.
