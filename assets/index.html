@@ -1,0 +1,2293 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fooocus Studio — Immagini & Video Locali</title>
+<style>
+  :root {
+    --bg: #0e1014;
+    --bg-elev: #151921;
+    --bg-card: #1b202b;
+    --bg-input: #11141b;
+    --border: #2a3142;
+    --border-bright: #3b465e;
+    --text: #eef1f6;
+    --muted: #9aa5b8;
+    --dim: #6f7b91;
+    --accent: #e08d45;
+    --accent-hover: #f09e54;
+    --accent-soft: rgba(224, 141, 69, 0.14);
+    --blue: #5ca4ff;
+    --blue-soft: rgba(92, 164, 255, 0.14);
+    --green: #46c982;
+    --green-soft: rgba(70, 201, 130, 0.14);
+    --red: #f06565;
+    --red-soft: rgba(240, 101, 101, 0.15);
+    --radius: 12px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Liberation Sans", sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: var(--sans);
+    background: radial-gradient(circle at top right, #171c28 0%, var(--bg) 52%);
+    color: var(--text);
+    min-height: 100vh;
+    line-height: 1.45;
+  }
+
+  /* TOP BAR */
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(14, 16, 20, 0.9);
+    backdrop-filter: blur(8px);
+    position: sticky;
+    top: 0;
+    z-index: 20;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .brand-mark {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: linear-gradient(135deg, #e08d45 0%, #c85832 100%);
+    display: grid;
+    place-items: center;
+    font-weight: 800;
+    font-size: 17px;
+    color: #101216;
+    box-shadow: 0 4px 14px rgba(224, 141, 69, 0.3);
+  }
+
+  .brand-title { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+  .brand-sub { font-size: 12px; color: var(--muted); }
+
+  .hw-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .hw-pill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 5px 11px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .hw-pill strong { color: var(--text); font-weight: 600; }
+
+  .mini-bar {
+    width: 48px;
+    height: 6px;
+    background: #232938;
+    border-radius: 999px;
+    overflow: hidden;
+  }
+
+  .mini-bar-fill {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.3s ease;
+  }
+
+  .mini-bar-fill.ram { background: var(--blue); }
+
+  .profile-badge {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--green);
+    background: var(--green-soft);
+    border: 1px solid rgba(70, 201, 130, 0.3);
+    padding: 4px 9px;
+    border-radius: 999px;
+  }
+
+  .profile-badge.busy {
+    color: var(--red);
+    background: var(--red-soft);
+    border-color: rgba(240, 101, 101, 0.45);
+  }
+
+  /* MAIN LAYOUT */
+  .layout {
+    display: grid;
+    grid-template-columns: 440px 1fr;
+    gap: 18px;
+    max-width: 1460px;
+    margin: 0 auto;
+    padding: 18px 20px 32px;
+  }
+
+  @media (max-width: 1024px) {
+    .layout { grid-template-columns: 1fr; }
+  }
+
+  .panel {
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+
+  .composer {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    height: fit-content;
+  }
+
+  /* MODE TABS */
+  .mode-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    background: var(--bg-input);
+    padding: 4px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+  }
+
+  .mode-btn {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    padding: 9px 10px;
+    border-radius: 7px;
+    font-weight: 600;
+    font-size: 13px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .mode-btn.active {
+    background: var(--bg-card);
+    color: var(--text);
+    box-shadow: inset 0 0 0 1px var(--border-bright);
+  }
+
+  .mode-btn.active.video-mode {
+    color: #9ecbff;
+    box-shadow: inset 0 0 0 1px rgba(92, 164, 255, 0.45);
+  }
+
+  label.sec-label {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+
+  textarea, input[type="number"], input[type="text"], select {
+    width: 100%;
+    background: var(--bg-input);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 10px 12px;
+    font-family: inherit;
+    font-size: 14px;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+
+  textarea:focus, input:focus, select:focus {
+    border-color: var(--accent);
+  }
+
+  textarea { resize: vertical; min-height: 92px; }
+
+  .presets-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .preset-chip {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.12s;
+  }
+
+  .preset-chip:hover { border-color: var(--border-bright); color: var(--text); }
+  .preset-chip.active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--text);
+  }
+
+  .generate-row {
+    display: flex;
+    gap: 8px;
+  }
+
+  .btn-primary {
+    flex: 1;
+    background: linear-gradient(135deg, var(--accent) 0%, #cf6d34 100%);
+    color: #111318;
+    border: none;
+    border-radius: 9px;
+    padding: 11px 16px;
+    font-weight: 700;
+    font-size: 14px;
+    cursor: pointer;
+    transition: transform 0.08s, filter 0.15s;
+  }
+
+  .btn-primary:hover { filter: brightness(1.07); }
+  .btn-primary:active { transform: scale(0.99); }
+  .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .btn-secondary {
+    background: var(--bg-card);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 8px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .btn-secondary:hover { border-color: var(--border-bright); background: #212735; }
+
+  .btn-danger {
+    background: var(--red-soft);
+    color: var(--red);
+    border: 1px solid rgba(240, 101, 101, 0.35);
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  /* STYLES GRID */
+  .styles-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+    max-height: 248px;
+    overflow-y: auto;
+    padding-right: 3px;
+  }
+
+  .style-card {
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    text-align: left;
+    cursor: pointer;
+    transition: all 0.12s;
+  }
+
+  .style-card:hover { border-color: var(--border-bright); }
+  .style-card.active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+
+  .style-name { font-size: 12.5px; font-weight: 600; color: var(--text); }
+  .style-cat { font-size: 10.5px; color: var(--dim); margin-top: 1px; }
+
+  /* ADVANCED DETAILS */
+  details.adv {
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 8px 11px;
+  }
+
+  details.adv summary {
+    cursor: pointer;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--muted);
+    user-select: none;
+  }
+
+  .adv-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 9px;
+    margin-top: 10px;
+  }
+
+  .adv-full { grid-column: 1 / -1; }
+
+  .field label {
+    display: block;
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 3px;
+  }
+
+  .seed-row {
+    display: flex;
+    gap: 6px;
+  }
+
+  /* RIGHT COLUMN */
+  .workspace {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+
+  .queue-card {
+    display: none;
+    background: var(--bg-elev);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--radius);
+    padding: 13px 16px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .queue-card.visible { display: block; }
+
+  .queue-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+
+  .queue-top > div:first-child {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .queue-phase { font-size: 13.5px; font-weight: 600; }
+  .queue-meta { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+  #queueLog { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .progress-track {
+    width: 100%;
+    height: 8px;
+    background: #10131a;
+    border-radius: 999px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent), #f5b46e);
+    width: 0%;
+    transition: width 0.35s ease;
+  }
+
+  .stage-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 460px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .stage-viewport {
+    background: #090b0e;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    min-height: 390px;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .stage-viewport img,
+  .stage-viewport video {
+    max-width: 100%;
+    max-height: 620px;
+    width: auto;
+    height: auto;
+    display: block;
+    object-fit: contain;
+  }
+
+  .stage-empty {
+    text-align: center;
+    color: var(--dim);
+    padding: 32px;
+    max-width: 420px;
+  }
+
+  .stage-empty h2 { font-size: 16px; color: var(--muted); margin-bottom: 6px; }
+  .stage-empty p { font-size: 13px; }
+
+  .stage-footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .stage-info {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    flex: 1 1 260px;
+  }
+
+  .stage-prompt {
+    font-size: 13px;
+    color: var(--text);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .stage-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    font-family: var(--mono);
+    color: var(--muted);
+  }
+
+  .stage-pills span {
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    padding: 2px 7px;
+    border-radius: 6px;
+  }
+
+  .stage-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+
+  /* GALLERY */
+  .gallery-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+  }
+
+  .gallery-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px;
+  }
+
+  .thumb-card {
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    overflow: hidden;
+    cursor: pointer;
+    transition: border-color 0.15s, transform 0.1s;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .thumb-card:hover { border-color: var(--border-bright); transform: translateY(-1px); }
+  .thumb-card.active { border-color: var(--accent); }
+
+  .thumb-media {
+    aspect-ratio: 16 / 10;
+    background: #090b0e;
+    position: relative;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+  }
+
+  .thumb-media img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .badge-type {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: rgba(14, 16, 20, 0.85);
+    border: 1px solid var(--border-bright);
+    color: var(--text);
+  }
+
+  .badge-type.vid { color: var(--blue); border-color: rgba(92, 164, 255, 0.5); }
+
+  .thumb-body {
+    padding: 7px 9px;
+    font-size: 11.5px;
+  }
+
+  .thumb-prompt {
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .thumb-sub {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    color: var(--dim);
+    font-size: 10.5px;
+    margin-top: 3px;
+  }
+
+  .status-dot {
+    font-weight: 600;
+  }
+  .st-completed { color: var(--green); }
+  .st-running { color: var(--accent); }
+  .st-queued { color: var(--blue); }
+  .st-failed, .st-cancelled { color: var(--red); }
+
+  .toast {
+    position: fixed;
+    bottom: 18px;
+    right: 18px;
+    background: var(--bg-card);
+    border: 1px solid var(--accent);
+    color: var(--text);
+    padding: 10px 14px;
+    border-radius: 9px;
+    font-size: 13px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s;
+    z-index: 60;
+  }
+  .toast.show { opacity: 1; }
+
+  .composer.drag-over {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+  }
+
+  .row-2 {
+    display: grid;
+    grid-template-columns: 1fr 130px;
+    gap: 8px;
+  }
+
+  .btn-opt {
+    background: var(--accent-soft);
+    color: var(--accent-hover);
+    border: 1px solid rgba(224, 141, 69, 0.45);
+    border-radius: 7px;
+    padding: 3px 9px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: none;
+    letter-spacing: 0;
+    cursor: pointer;
+    transition: all 0.12s;
+  }
+  .btn-opt:hover { background: rgba(224, 141, 69, 0.25); }
+  .btn-opt:disabled { opacity: 0.55; cursor: wait; }
+
+  .upload-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .lora-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 8px;
+  }
+
+  .lora-item {
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+
+  .lora-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+  }
+
+  .lora-check {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .lora-slider-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .lora-slider-row input[type="range"] { flex: 1; accent-color: var(--accent); }
+
+  .card-del {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    border: 1px solid rgba(240, 101, 101, 0.45);
+    background: rgba(14, 16, 20, 0.85);
+    color: var(--red);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    opacity: 0;
+    transition: opacity 0.12s;
+  }
+  .thumb-card:hover .card-del { opacity: 1; }
+  .card-del:hover { background: var(--red-soft); }
+
+  /* MODAL */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(8, 10, 14, 0.78);
+    backdrop-filter: blur(4px);
+    display: none;
+    place-items: center;
+    padding: 18px;
+    z-index: 45;
+  }
+  .modal-backdrop.open { display: grid; }
+
+  .modal-card {
+    background: var(--bg-elev);
+    border: 1px solid var(--border-bright);
+    border-radius: 14px;
+    width: min(760px, 100%);
+    max-height: 86vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.6);
+  }
+
+  .modal-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .modal-body {
+    padding: 16px 18px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .model-row {
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .model-meta { min-width: 0; flex: 1; }
+  .model-title { font-size: 13.5px; font-weight: 700; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .model-desc { font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .model-tag {
+    font-family: var(--mono);
+    font-size: 10px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .model-tag.ok { color: var(--green); border-color: rgba(70, 201, 130, 0.4); background: var(--green-soft); }
+  .model-actions { min-width: 125px; text-align: right; }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">F</div>
+      <div>
+        <div class="brand-title">Fooocus Studio</div>
+        <div id="brandSub" class="brand-sub">Zero Python · SDXL + Wan 2.1 / 2.2 on stable-diffusion.cpp</div>
+      </div>
+    </div>
+    <div class="hw-strip">
+      <div class="hw-pill">
+        <span id="gpuName">GPU rilevamento...</span>
+        <div class="mini-bar"><div id="vramBar" class="mini-bar-fill" style="width:0%"></div></div>
+        <strong id="vramText">- / -</strong>
+      </div>
+      <div class="hw-pill">
+        <span>RAM</span>
+        <div class="mini-bar"><div id="ramBar" class="mini-bar-fill ram" style="width:0%"></div></div>
+        <strong id="ramText">- / -</strong>
+      </div>
+      <div id="profileBadge" class="profile-badge">auto...</div>
+      <button id="btnModelsModal" class="btn-secondary" type="button">Modelli &amp; LoRA</button>
+      <select id="langSelect" aria-label="Language" style="width:auto;padding:5px 9px;font-size:12px;">
+        <option value="en">EN</option>
+        <option value="it">IT</option>
+        <option value="es">ES</option>
+      </select>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section id="composerPanel" class="panel composer">
+      <div class="mode-switch">
+        <button id="btnModeImage" class="mode-btn active" type="button">Immagine (SDXL)</button>
+        <button id="btnModeVideo" class="mode-btn" type="button">Video (Wan 2.1)</button>
+      </div>
+
+      <div class="upload-strip">
+        <input id="uploadInput" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+        <button id="btnUploadPhoto" class="btn-secondary" type="button" style="flex:1;justify-content:center;">Carica foto dal PC (Img2Img / Anima)</button>
+      </div>
+
+      <div id="initImageBanner" style="display:none;flex-direction:column;gap:8px;background:var(--blue-soft);border:1px solid rgba(92,164,255,0.4);border-radius:9px;padding:8px 10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+          <div style="display:flex;align-items:center;gap:9px;min-width:0;">
+            <img id="initImageThumb" src="" alt="" style="width:40px;height:40px;object-fit:cover;border-radius:6px;border:1px solid var(--border);">
+            <div style="min-width:0;">
+              <div id="initImageTitle" style="font-size:12px;font-weight:600;color:#9ecbff;">Immagine di partenza agganciata</div>
+              <div id="initImageMeta" style="font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Pronta</div>
+            </div>
+          </div>
+          <button id="btnClearInit" class="btn-secondary" type="button" title="Rimuovi immagine di partenza" style="padding:4px 8px;">✕</button>
+        </div>
+        <div id="strengthRow" class="lora-slider-row" style="display:none;margin-top:0;">
+          <span id="lblStrength" class="queue-meta" style="font-size:11px;">Forza modifica:</span>
+          <input id="strengthInput" type="range" min="0.15" max="0.95" step="0.05" value="0.65">
+          <span id="strengthVal" class="queue-meta" style="font-size:11px;">0.65</span>
+        </div>
+      </div>
+
+      <div>
+        <label class="sec-label" for="promptInput">
+          <span>Prompt</span>
+          <button id="btnOptimizePrompt" class="btn-opt" type="button" title="Traduci in inglese e aggiungi dettagli fotografici">✨ Ottimizza Prompt</button>
+        </label>
+        <textarea id="promptInput" placeholder="Scrivi anche in italiano..."></textarea>
+        <div id="promptHint" class="queue-meta" style="font-size:10.5px;margin-top:4px;">Ctrl+Invio per generare · ✨ Ottimizza traduce IT→EN e imposta il negative</div>
+      </div>
+
+      <div class="image-only row-2">
+        <div>
+          <label class="sec-label" for="checkpointSelect"><span id="lblCheckpoint">Modello Immagini</span></label>
+          <select id="checkpointSelect"></select>
+        </div>
+        <div>
+          <label class="sec-label" for="batchSelect"><span id="lblBatch">Varianti</span></label>
+          <select id="batchSelect">
+            <option value="1" selected>1</option>
+            <option value="2">2</option>
+            <option value="4">4</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="video-only" style="display:none;">
+        <label class="sec-label" for="videoEngineSelect">
+          <span id="lblVideoEngine">Motore Video</span>
+          <span id="videoEngineBadge" style="font-weight:400;text-transform:none;">Wan 2.1 1.3B</span>
+        </label>
+        <select id="videoEngineSelect" style="margin-bottom:10px;">
+          <option value="wan21">Wan 2.1 1.3B (Veloce · T2V + VACE)</option>
+          <option value="wan22_5b">Wan 2.2 TI2V 5B (Alta Qualità 5B · 480p)</option>
+        </select>
+        <label class="sec-label" for="durationSelect">
+          <span id="lblDuration">Durata Video (blocchi continui)</span>
+          <span id="durationHint" style="font-weight:400;text-transform:none;">3 blocchi · ~6,0s @ 16fps</span>
+        </label>
+        <select id="durationSelect">
+          <option value="2">2s (1 × 33f)</option>
+          <option value="4">4s (2 × 33f)</option>
+          <option value="6" selected>6s (3 × 33f)</option>
+          <option value="10">10s (5 × 33f)</option>
+          <option value="16">16s (8 × 33f)</option>
+          <option value="20">20s (10 × 33f)</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="sec-label"><span id="lblPresets">Preset Rapidi</span><span id="presetSummary">832×1216 · 6 step</span></label>
+        <div id="presetsRow" class="presets-row"></div>
+      </div>
+
+      <div class="generate-row">
+        <button id="btnGenerate" class="btn-primary" type="button">Genera Immagine</button>
+      </div>
+
+      <details id="lorasBox" class="adv image-only">
+        <summary><span id="lblLorasTitle">LoRA Qualità &amp; Dettagli</span> (<span id="loraActiveCount">0 attivi</span>)</summary>
+        <div id="loraList" class="lora-list"></div>
+      </details>
+
+      <div>
+        <label class="sec-label"><span id="lblStyle">Stile Fooocus</span><span id="selectedStyleLabel">Fotorealistico</span></label>
+        <div id="stylesGrid" class="styles-grid"></div>
+      </div>
+
+      <details class="adv">
+        <summary id="lblAdvSummary">Impostazioni Avanzate (Seed, Risoluzione, Steps, Negative)</summary>
+        <div class="adv-grid">
+          <div class="field adv-full">
+            <label id="lblNeg" for="negInput">Negative Prompt (filtri anatomici auto attivi con CFG &gt; 1.0)</label>
+            <input id="negInput" type="text" placeholder="extra limbs, deformed hands, blurry, low quality...">
+          </div>
+          <div class="field">
+            <label id="lblWidth" for="widthInput">Larghezza (px)</label>
+            <input id="widthInput" type="number" step="32" min="320" max="1280" value="832">
+          </div>
+          <div class="field">
+            <label id="lblHeight" for="heightInput">Altezza (px)</label>
+            <input id="heightInput" type="number" step="32" min="320" max="1280" value="1216">
+          </div>
+          <div class="field">
+            <label id="lblSteps" for="stepsInput">Steps</label>
+            <input id="stepsInput" type="number" min="1" max="30" value="6">
+          </div>
+          <div class="field">
+            <label id="lblCfg" for="cfgInput">CFG Scale</label>
+            <input id="cfgInput" type="number" step="0.5" min="1" max="15" value="2.0">
+          </div>
+          <div class="field video-only" style="display:none;">
+            <label id="lblFrames" for="framesInput">Frame Video (4n+1)</label>
+            <select id="framesInput">
+              <option value="5">5f</option>
+              <option value="17">17f (~1.0s)</option>
+              <option value="25">25f (~1.6s)</option>
+              <option value="33" selected>33f (~2.0s)</option>
+            </select>
+          </div>
+          <div class="field video-only" style="display:none;">
+            <label for="fpsInput">FPS</label>
+            <input id="fpsInput" type="number" min="8" max="24" value="16">
+          </div>
+          <div class="field adv-full">
+            <label id="lblSeed" for="seedInput">Seed (-1 = casuale)</label>
+            <div class="seed-row">
+              <input id="seedInput" type="number" value="-1">
+              <button id="btnRandSeed" class="btn-secondary" type="button">Casuale</button>
+            </div>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <section class="workspace">
+      <div id="queueCard" class="queue-card">
+        <div class="queue-top">
+          <div>
+            <div id="queuePhase" class="queue-phase">In esecuzione...</div>
+            <div id="queueLog" class="queue-meta">Preparazione...</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span id="queueStats" class="queue-meta">0%</span>
+            <button id="btnCancelActive" class="btn-danger" type="button">Annulla</button>
+          </div>
+        </div>
+        <div class="progress-track">
+          <div id="queueBar" class="progress-fill"></div>
+        </div>
+      </div>
+
+      <div class="panel stage-panel">
+        <div id="stageViewport" class="stage-viewport">
+          <div class="stage-empty">
+            <h2 id="stageEmptyTitle">Pronto a creare in locale</h2>
+            <p id="stageEmptyDesc">Scegli <strong>Immagine (SDXL)</strong> oppure <strong>Video (Wan 2.1 / Wan 2.2 5B)</strong>, scrivi un prompt (anche in italiano) e usa <strong>✨ Ottimizza</strong>. Tutto gira sul tuo hardware senza Python.</p>
+          </div>
+        </div>
+        <div id="stageFooter" class="stage-footer" style="display:none;">
+          <div class="stage-info">
+            <div id="stagePrompt" class="stage-prompt"></div>
+            <div id="stagePills" class="stage-pills"></div>
+          </div>
+          <div class="stage-actions">
+            <button id="btnAnimatePrompt" class="btn-secondary" type="button">Anima (6s)</button>
+            <button id="btnImg2Img" class="btn-secondary" type="button">Modifica / Varia</button>
+            <button id="btnReuseParams" class="btn-secondary" type="button">Riusa Parametri</button>
+            <a id="btnDownload" class="btn-secondary" href="#" download>Scarica</a>
+            <button id="btnDeleteStage" class="btn-danger" type="button">Elimina</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="gallery-head">
+          <label class="sec-label" style="margin:0;"><span id="lblGalleryHead">Coda &amp; Galleria Recenti</span></label>
+          <span id="galleryCount" class="queue-meta">0 elementi</span>
+        </div>
+        <div id="galleryGrid" class="gallery-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="modelsModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modelsModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <div id="modelsModalTitle" style="font-size:15px;font-weight:700;">Gestione Modelli, Motori Video &amp; LoRA (1 clic)</div>
+          <div id="modelsModalSub" class="queue-meta" style="font-size:11px;">Scarica checkpoint fotografici, motori video Wan 2.2 e LoRA ufficiali direttamente nella tua cartella locale</div>
+        </div>
+        <button id="btnCloseModelsModal" class="btn-secondary" type="button">Chiudi ✕</button>
+      </div>
+      <div id="modelsModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+<script>
+const I18N = {
+  en: {
+    brandSub: "Zero Python · SDXL + Wan 2.1 / 2.2 on stable-diffusion.cpp",
+    btnModels: "Models & LoRA",
+    modeImg: "Image (SDXL)",
+    modeVid: "Video (Wan)",
+    uploadBtn: "Upload photo from PC (Img2Img / Animate)",
+    lblStrength: "Denoise strength:",
+    optBtn: "✨ Optimize Prompt",
+    optBusy: "✨ Optimizing...",
+    promptPh: "Write your idea in any language (e.g. presenter on stage in evening gown) and click ✨ Optimize...",
+    promptHint: "Ctrl+Enter to generate · ✨ Optimize translates to EN & adds anatomical negative",
+    lblCheckpoint: "Image Model",
+    lblBatch: "Batch",
+    lblVideoEngine: "Video Engine",
+    lblDuration: "Video Duration (continuous blocks)",
+    lblPresets: "Quick Presets",
+    genImg: "Generate Image",
+    genBatch: "Generate {n} Variants",
+    genWan21: "Queue Wan 2.1 Video",
+    genWan22: "Queue Wan 2.2 5B Video",
+    lblLorasTitle: "Quality & Detail LoRAs",
+    lblStyle: "Fooocus Style",
+    lblAdvSummary: "Advanced Settings (Seed, Size, Steps, Negative)",
+    lblNeg: "Negative Prompt (auto anatomical filters when CFG > 1.0)",
+    lblWidth: "Width (px)",
+    lblHeight: "Height (px)",
+    lblSteps: "Steps",
+    lblCfg: "CFG Scale",
+    lblFrames: "Video Frames (4n+1)",
+    lblSeed: "Seed (-1 = random)",
+    randBtn: "Random",
+    cancelBtn: "Cancel",
+    emptyTitle: "Ready to create locally",
+    emptyDesc: "Choose <strong>Image (SDXL)</strong> or <strong>Video (Wan 2.1 / Wan 2.2 5B)</strong>, write a prompt and click <strong>✨ Optimize</strong>. Runs 100% locally without Python.",
+    animateBtn: "Animate (6s)",
+    img2imgBtn: "Img2Img / Vary",
+    reuseBtn: "Reuse Params",
+    dlBtn: "Download",
+    delBtn: "Delete",
+    galleryHead: "Queue & Recent Gallery",
+    galleryItems: "{n} items",
+    modalTitle: "Models, Video Engines & LoRA Manager (1-click)",
+    modalSub: "Download photorealistic checkpoints, Wan 2.1 / 2.2 video engines, companions and LoRAs directly into your models folder",
+    closeBtn: "Close ✕",
+    secCkpt: "Image Checkpoints (SDXL)",
+    secVid: "Video Engines (Wan 2.1 VACE & Wan 2.2 TI2V 5B)",
+    secComp: "Required Base Companions (VAE & Text Encoder)",
+    secLora: "Detail & Contrast LoRAs",
+    tagInstalled: "Installed",
+    tagReady: "Ready",
+    btnDownload: "Download",
+    btnRetry: "Retry",
+    wan21Opt: "Wan 2.1 1.3B (Fast · T2V + VACE)",
+    wan22ReadyOpt: "Wan 2.2 TI2V 5B (High Quality 5B · 480p)",
+    wan22MissingOpt: "Wan 2.2 TI2V 5B (Install in Models & LoRA)",
+    stQueued: "Queued",
+    stRunning: "Running",
+    stDone: "Done",
+    stFailed: "Failed",
+    stCancelled: "Cancelled",
+    toastInstalled: "Model installed and ready!",
+    toastNeedPrompt: "Enter a prompt first.",
+    toastQueuedImg: "Image queued!",
+    toastQueuedW21: "Wan 2.1 video queued!",
+    toastQueuedW22: "Wan 2.2 5B video queued!"
+  },
+  it: {
+    brandSub: "Zero Python · SDXL + Wan 2.1 / 2.2 su stable-diffusion.cpp",
+    btnModels: "Modelli & LoRA",
+    modeImg: "Immagine (SDXL)",
+    modeVid: "Video (Wan)",
+    uploadBtn: "Carica foto dal PC (Img2Img / Anima)",
+    lblStrength: "Forza modifica:",
+    optBtn: "✨ Ottimizza Prompt",
+    optBusy: "✨ Ottimizzo...",
+    promptPh: "Scrivi anche in italiano (es. donna in abito da sera su un palco con microfono) e premi ✨ Ottimizza...",
+    promptHint: "Ctrl+Invio per generare · ✨ Ottimizza traduce in EN e imposta il negative",
+    lblCheckpoint: "Modello Immagini",
+    lblBatch: "Varianti",
+    lblVideoEngine: "Motore Video",
+    lblDuration: "Durata Video (blocchi continui)",
+    lblPresets: "Preset Rapidi",
+    genImg: "Genera Immagine",
+    genBatch: "Genera {n} Varianti",
+    genWan21: "Accoda Video Wan 2.1",
+    genWan22: "Accoda Video Wan 2.2 5B",
+    lblLorasTitle: "LoRA Qualità & Dettagli",
+    lblStyle: "Stile Fooocus",
+    lblAdvSummary: "Impostazioni Avanzate (Seed, Risoluzione, Steps, Negative)",
+    lblNeg: "Negative Prompt (filtri anatomici auto attivi con CFG > 1.0)",
+    lblWidth: "Larghezza (px)",
+    lblHeight: "Altezza (px)",
+    lblSteps: "Steps",
+    lblCfg: "CFG Scale",
+    lblFrames: "Frame Video (4n+1)",
+    lblSeed: "Seed (-1 = casuale)",
+    randBtn: "Casuale",
+    cancelBtn: "Annulla",
+    emptyTitle: "Pronto a creare in locale",
+    emptyDesc: "Scegli <strong>Immagine (SDXL)</strong> oppure <strong>Video (Wan 2.1 / Wan 2.2 5B)</strong>, scrivi un prompt (anche in italiano) e usa <strong>✨ Ottimizza</strong>. Tutto gira sul tuo hardware senza Python.",
+    animateBtn: "Anima (6s)",
+    img2imgBtn: "Modifica / Varia",
+    reuseBtn: "Riusa Parametri",
+    dlBtn: "Scarica",
+    delBtn: "Elimina",
+    galleryHead: "Coda & Galleria Recenti",
+    galleryItems: "{n} elementi",
+    modalTitle: "Gestione Modelli, Motori Video & LoRA (1 clic)",
+    modalSub: "Scarica checkpoint fotografici, motori video Wan, componenti base e LoRA direttamente nella tua cartella locale",
+    closeBtn: "Chiudi ✕",
+    secCkpt: "Checkpoint Immagini (SDXL)",
+    secVid: "Motori Video (Wan 2.1 VACE & Wan 2.2 TI2V 5B)",
+    secComp: "Componenti Base Obbligatori (VAE & Text Encoder)",
+    secLora: "LoRA Dettagli & Contrasto",
+    tagInstalled: "Installato",
+    tagReady: "Pronto",
+    btnDownload: "Scarica",
+    btnRetry: "Riprova",
+    wan21Opt: "Wan 2.1 1.3B (Veloce · T2V + VACE)",
+    wan22ReadyOpt: "Wan 2.2 TI2V 5B (Alta Qualità 5B · 480p)",
+    wan22MissingOpt: "Wan 2.2 TI2V 5B (Installa da Modelli & LoRA)",
+    stQueued: "In coda",
+    stRunning: "In corso",
+    stDone: "Pronto",
+    stFailed: "Errore",
+    stCancelled: "Annullato",
+    toastInstalled: "Modello installato e pronto!",
+    toastNeedPrompt: "Inserisci un prompt prima di generare.",
+    toastQueuedImg: "Immagine in coda!",
+    toastQueuedW21: "Video Wan 2.1 in coda!",
+    toastQueuedW22: "Video Wan 2.2 5B in coda!"
+  },
+  es: {
+    brandSub: "Cero Python · SDXL + Wan 2.1 / 2.2 sobre stable-diffusion.cpp",
+    btnModels: "Modelos y LoRA",
+    modeImg: "Imagen (SDXL)",
+    modeVid: "Video (Wan)",
+    uploadBtn: "Subir foto desde PC (Img2Img / Animar)",
+    lblStrength: "Fuerza de cambio:",
+    optBtn: "✨ Optimizar Prompt",
+    optBusy: "✨ Optimizando...",
+    promptPh: "Escribe tu idea en español (ej. presentadora en escenario con vestido de noche) y pulsa ✨ Optimizar...",
+    promptHint: "Ctrl+Enter para generar · ✨ Optimizar traduce a EN y añade filtros anatómicos",
+    lblCheckpoint: "Modelo de Imagen",
+    lblBatch: "Variantes",
+    lblVideoEngine: "Motor de Video",
+    lblDuration: "Duración Video (bloques continuos)",
+    lblPresets: "Preajustes Rápidos",
+    genImg: "Generar Imagen",
+    genBatch: "Generar {n} Variantes",
+    genWan21: "Encolar Video Wan 2.1",
+    genWan22: "Encolar Video Wan 2.2 5B",
+    lblLorasTitle: "LoRAs de Calidad y Detalle",
+    lblStyle: "Estilo Fooocus",
+    lblAdvSummary: "Ajustes Avanzados (Seed, Tamaño, Pasos, Negativo)",
+    lblNeg: "Negative Prompt (filtros anatómicos activos con CFG > 1.0)",
+    lblWidth: "Ancho (px)",
+    lblHeight: "Alto (px)",
+    lblSteps: "Pasos",
+    lblCfg: "CFG Scale",
+    lblFrames: "Frames Video (4n+1)",
+    lblSeed: "Seed (-1 = aleatorio)",
+    randBtn: "Aleatorio",
+    cancelBtn: "Cancelar",
+    emptyTitle: "Listo para crear en local",
+    emptyDesc: "Elige <strong>Imagen (SDXL)</strong> o <strong>Video (Wan 2.1 / Wan 2.2 5B)</strong>, escribe un prompt y usa <strong>✨ Optimizar</strong>. Funciona 100% en tu hardware sin Python.",
+    animateBtn: "Animar (6s)",
+    img2imgBtn: "Img2Img / Variar",
+    reuseBtn: "Reusar Parámetros",
+    dlBtn: "Descargar",
+    delBtn: "Eliminar",
+    galleryHead: "Cola y Galería Reciente",
+    galleryItems: "{n} elementos",
+    modalTitle: "Gestor de Modelos, Video y LoRA (1 clic)",
+    modalSub: "Descarga checkpoints fotográficos, motores Wan 2.1 / 2.2, componentes base y LoRAs en tu carpeta local",
+    closeBtn: "Cerrar ✕",
+    secCkpt: "Checkpoints de Imagen (SDXL)",
+    secVid: "Motores de Video (Wan 2.1 VACE y Wan 2.2 TI2V 5B)",
+    secComp: "Componentes Base Requeridos (VAE y Encoder)",
+    secLora: "LoRAs de Detalle y Contraste",
+    tagInstalled: "Instalado",
+    tagReady: "Listo",
+    btnDownload: "Descargar",
+    btnRetry: "Reintentar",
+    wan21Opt: "Wan 2.1 1.3B (Rápido · T2V + VACE)",
+    wan22ReadyOpt: "Wan 2.2 TI2V 5B (Alta Calidad 5B · 480p)",
+    wan22MissingOpt: "Wan 2.2 TI2V 5B (Instalar en Modelos y LoRA)",
+    stQueued: "En cola",
+    stRunning: "En curso",
+    stDone: "Listo",
+    stFailed: "Error",
+    stCancelled: "Cancelado",
+    toastInstalled: "¡Modelo instalado y listo!",
+    toastNeedPrompt: "Escribe un prompt antes de generar.",
+    toastQueuedImg: "¡Imagen en cola!",
+    toastQueuedW21: "¡Video Wan 2.1 en cola!",
+    toastQueuedW22: "¡Video Wan 2.2 5B en cola!"
+  }
+};
+
+function detectInitialLang() {
+  try {
+    const saved = localStorage.getItem("fs_lang");
+    if (saved && I18N[saved]) return saved;
+  } catch (_) {}
+  const nav = (navigator.language || "en").slice(0, 2).toLowerCase();
+  return I18N[nav] ? nav : "en";
+}
+
+function tr(key, vars = {}) {
+  const dict = I18N[state.lang] || I18N.en;
+  let txt = dict[key] || I18N.en[key] || key;
+  for (const [k, v] of Object.entries(vars)) {
+    txt = txt.replace(`{${k}}`, String(v));
+  }
+  return txt;
+}
+
+const PRESETS = {
+  image: [
+    { label: "832×1216 Portrait/Full", w: 832, h: 1216, steps: 6, cfg: 2.0, ckptHint: "RealVisXL" },
+    { label: "1024×1024 Square HD", w: 1024, h: 1024, steps: 6, cfg: 2.0, ckptHint: "RealVisXL" },
+    { label: "1216×832 Cinema 3:2", w: 1216, h: 832, steps: 6, cfg: 2.0, ckptHint: "RealVisXL" },
+    { label: "512×512 Turbo Draft", w: 512, h: 512, steps: 4, cfg: 1.0, ckptHint: "sd_xl_turbo" }
+  ],
+  video_wan21: [
+    { label: "6s · 512×320 (3x VACE)", w: 512, h: 320, steps: 15, cfg: 6.0, duration: 6, frames: 33, fps: 16 },
+    { label: "6s · 640×384 (3x VACE HD)", w: 640, h: 384, steps: 15, cfg: 6.0, duration: 6, frames: 33, fps: 16 },
+    { label: "10s · 512×320 (5x VACE)", w: 512, h: 320, steps: 15, cfg: 6.0, duration: 10, frames: 33, fps: 16 },
+    { label: "2s · 640×384 (Fast clip)", w: 640, h: 384, steps: 20, cfg: 6.0, duration: 2, frames: 33, fps: 16 }
+  ],
+  video_wan22_5b: [
+    { label: "2s · 480×832 Vertical (20 step)", w: 480, h: 832, steps: 20, cfg: 6.0, duration: 2, frames: 33, fps: 16 },
+    { label: "2s · 832×480 Cinema (20 step)", w: 832, h: 480, steps: 20, cfg: 6.0, duration: 2, frames: 33, fps: 16 },
+    { label: "4s · 480×832 (2 blocks 5B)", w: 480, h: 832, steps: 20, cfg: 6.0, duration: 4, frames: 33, fps: 16 },
+    { label: "6s · 832×480 (3 blocks 5B)", w: 832, h: 480, steps: 20, cfg: 6.0, duration: 6, frames: 33, fps: 16 }
+  ]
+};
+
+let state = {
+  lang: "en",
+  mode: "image",
+  videoEngine: "wan21",
+  wan22Ready: false,
+  styleId: "photoreal",
+  styles: [],
+  jobs: [],
+  models: [],
+  defaultCheckpoint: null,
+  selectedCheckpoint: "",
+  loraChoices: {},
+  lorasTouched: false,
+  selectedJobId: null,
+  activePresetIdx: 0,
+  initJobId: null,
+  initUploadId: null,
+  gpuBrokerAvailable: false,
+  modelsPollTimer: null
+};
+
+const el = id => document.getElementById(id);
+
+function applyLanguage(lang) {
+  state.lang = I18N[lang] ? lang : "en";
+  try { localStorage.setItem("fs_lang", state.lang); } catch (_) {}
+  document.documentElement.lang = state.lang;
+  el("langSelect").value = state.lang;
+  el("brandSub").textContent = tr("brandSub");
+  el("btnModelsModal").textContent = tr("btnModels");
+  el("btnModeImage").textContent = tr("modeImg");
+  el("btnModeVideo").textContent = tr("modeVid");
+  el("btnUploadPhoto").textContent = tr("uploadBtn");
+  el("lblStrength").textContent = tr("lblStrength");
+  el("btnOptimizePrompt").textContent = tr("optBtn");
+  el("promptInput").placeholder = tr("promptPh");
+  el("promptHint").textContent = tr("promptHint");
+  el("lblCheckpoint").textContent = tr("lblCheckpoint");
+  el("lblBatch").textContent = tr("lblBatch");
+  el("lblVideoEngine").textContent = tr("lblVideoEngine");
+  el("lblDuration").textContent = tr("lblDuration");
+  el("lblPresets").textContent = tr("lblPresets");
+  el("lblLorasTitle").textContent = tr("lblLorasTitle");
+  el("lblStyle").textContent = tr("lblStyle");
+  el("lblAdvSummary").textContent = tr("lblAdvSummary");
+  el("lblNeg").textContent = tr("lblNeg");
+  el("lblWidth").textContent = tr("lblWidth");
+  el("lblHeight").textContent = tr("lblHeight");
+  el("lblSteps").textContent = tr("lblSteps");
+  el("lblCfg").textContent = tr("lblCfg");
+  el("lblFrames").textContent = tr("lblFrames");
+  el("lblSeed").textContent = tr("lblSeed");
+  el("btnRandSeed").textContent = tr("randBtn");
+  el("btnCancelActive").textContent = tr("cancelBtn");
+  if (el("stageEmptyTitle")) el("stageEmptyTitle").textContent = tr("emptyTitle");
+  if (el("stageEmptyDesc")) el("stageEmptyDesc").innerHTML = tr("emptyDesc");
+  el("btnAnimatePrompt").textContent = tr("animateBtn");
+  el("btnImg2Img").textContent = tr("img2imgBtn");
+  el("btnReuseParams").textContent = tr("reuseBtn");
+  el("btnDownload").textContent = tr("dlBtn");
+  el("btnDeleteStage").textContent = tr("delBtn");
+  el("lblGalleryHead").textContent = tr("galleryHead");
+  el("modelsModalTitle").textContent = tr("modalTitle");
+  el("modelsModalSub").textContent = tr("modalSub");
+  el("btnCloseModelsModal").textContent = tr("closeBtn");
+  updateVideoEngineOptions();
+  updateGenerateLabel();
+  renderGallery();
+  if (el("modelsModal").classList.contains("open")) renderModelsModal();
+}
+
+function getActivePresets() {
+  if (state.mode === "image") return PRESETS.image;
+  return state.videoEngine === "wan22_5b" ? PRESETS.video_wan22_5b : PRESETS.video_wan21;
+}
+
+function updateVideoEngineOptions() {
+  const sel = el("videoEngineSelect");
+  const opt21 = sel.querySelector('option[value="wan21"]');
+  if (opt21) opt21.textContent = tr("wan21Opt");
+  const opt22 = sel.querySelector('option[value="wan22_5b"]');
+  if (opt22) {
+    opt22.disabled = !state.wan22Ready;
+    opt22.textContent = state.wan22Ready ? tr("wan22ReadyOpt") : tr("wan22MissingOpt");
+    if (!state.wan22Ready && state.videoEngine === "wan22_5b") {
+      state.videoEngine = "wan21";
+      sel.value = "wan21";
+    }
+  }
+  el("videoEngineBadge").textContent = state.videoEngine === "wan22_5b"
+    ? "Wan 2.2 TI2V 5B"
+    : "Wan 2.1 1.3B";
+}
+
+function showToast(msg) {
+  const t = el("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 3000);
+}
+
+function updateGenerateLabel() {
+  if (state.mode === "video") {
+    el("btnGenerate").textContent = state.videoEngine === "wan22_5b"
+      ? tr("genWan22")
+      : tr("genWan21");
+    return;
+  }
+  const count = parseInt(el("batchSelect").value, 10) || 1;
+  el("btnGenerate").textContent = count > 1 ? tr("genBatch", { n: count }) : tr("genImg");
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  state.activePresetIdx = 0;
+  el("btnModeImage").classList.toggle("active", mode === "image");
+  el("btnModeVideo").classList.toggle("active", mode === "video");
+  el("btnModeVideo").classList.toggle("video-mode", mode === "video");
+  document.querySelectorAll(".video-only").forEach(node => {
+    node.style.display = mode === "video" ? "block" : "none";
+  });
+  document.querySelectorAll(".image-only").forEach(node => {
+    node.style.display = mode === "image" ? "" : "none";
+  });
+  const hasInit = Boolean(state.initJobId || state.initUploadId);
+  el("strengthRow").style.display = (hasInit && mode === "image") ? "flex" : "none";
+  updateGenerateLabel();
+  renderPresets();
+  applyPreset(0);
+}
+
+function setInitSource(src) {
+  const banner = el("initImageBanner");
+  if (!src) {
+    state.initJobId = null;
+    state.initUploadId = null;
+    banner.style.display = "none";
+    el("initImageThumb").src = "";
+    el("strengthRow").style.display = "none";
+    return;
+  }
+  state.initJobId = src.jobId || null;
+  state.initUploadId = src.uploadId || null;
+  el("initImageThumb").src = src.thumbUrl;
+  el("initImageTitle").textContent = src.title || "Immagine di partenza agganciata";
+  el("initImageMeta").textContent = src.meta || "Pronta";
+  banner.style.display = "flex";
+  el("strengthRow").style.display = state.mode === "image" ? "flex" : "none";
+}
+
+function updateDurationHint() {
+  const dur = parseInt(el("durationSelect").value, 10) || 6;
+  const blocks = dur <= 2 ? 1 : Math.ceil(dur / 2);
+  const fps = parseInt(el("fpsInput").value, 10) || 16;
+  const frames = parseInt(el("framesInput").value, 10) || 33;
+  const totalFrames = blocks === 1 ? frames : 33 + (blocks - 1) * 32;
+  const approxSecs = (totalFrames / fps).toFixed(1);
+  el("durationHint").textContent = `${blocks} ${blocks === 1 ? "blocco" : "blocchi"} · ~${approxSecs}s @ ${fps}fps`;
+  const w = el("widthInput").value;
+  const h = el("heightInput").value;
+  const st = el("stepsInput").value;
+  if (state.mode === "video") {
+    el("presetSummary").textContent = `${w}×${h} · ${dur}s (${blocks} bl.) · ${st} step`;
+  }
+}
+
+function renderPresets() {
+  const list = getActivePresets();
+  const row = el("presetsRow");
+  row.innerHTML = "";
+  list.forEach((p, idx) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "preset-chip" + (idx === state.activePresetIdx ? " active" : "");
+    b.textContent = p.label;
+    b.onclick = () => applyPreset(idx);
+    row.appendChild(b);
+  });
+}
+
+function applyPreset(idx) {
+  const list = getActivePresets();
+  state.activePresetIdx = idx;
+  const p = list[idx] || list[0];
+  el("widthInput").value = p.w;
+  el("heightInput").value = p.h;
+  el("stepsInput").value = p.steps;
+  el("cfgInput").value = p.cfg;
+  if (state.mode === "video") {
+    el("durationSelect").value = String(p.duration || 6);
+    el("framesInput").value = String(p.frames);
+    el("fpsInput").value = String(p.fps);
+    updateDurationHint();
+  } else {
+    if (p.ckptHint) {
+      const ckpts = state.models.filter(m => m.kind === "checkpoint" && m.installed);
+      const match = ckpts.find(m => m.filename.includes(p.ckptHint));
+      if (match) {
+        state.selectedCheckpoint = match.filename;
+        el("checkpointSelect").value = match.filename;
+      }
+    }
+    syncDefaultLorasForCheckpoint();
+    el("presetSummary").textContent = `${p.w}×${p.h} · ${p.steps} step · CFG ${p.cfg}`;
+  }
+  renderPresets();
+}
+
+function formatBytes(bytes) {
+  if (!bytes) return "0 MB";
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 ** 3)).toFixed(2)} GB`;
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
+
+function syncDefaultLorasForCheckpoint() {
+  if (state.lorasTouched) return;
+  const isTurbo = (state.selectedCheckpoint || "").includes("turbo") || parseFloat(el("cfgInput").value) <= 1.1;
+  state.models
+    .filter(m => m.kind === "lora" && m.installed)
+    .forEach(m => {
+      const cur = state.loraChoices[m.filename] || { enabled: false, weight: m.default_weight ?? 0.6 };
+      if (!m.custom) {
+        cur.enabled = !isTurbo;
+      }
+      state.loraChoices[m.filename] = cur;
+    });
+  renderLorasPanel();
+}
+
+function renderCheckpointsSelect() {
+  const sel = el("checkpointSelect");
+  const installed = state.models.filter(m => m.kind === "checkpoint" && m.installed);
+  sel.innerHTML = "";
+  if (installed.length === 0) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "Nessun modello — apri Modelli & LoRA";
+    sel.appendChild(opt);
+    return;
+  }
+  if (!state.selectedCheckpoint || !installed.some(m => m.filename === state.selectedCheckpoint)) {
+    state.selectedCheckpoint = state.defaultCheckpoint || installed[0].filename;
+  }
+  installed.forEach(m => {
+    const opt = document.createElement("option");
+    opt.value = m.filename;
+    opt.textContent = m.name;
+    sel.appendChild(opt);
+  });
+  sel.value = state.selectedCheckpoint;
+}
+
+function renderLorasPanel() {
+  const list = el("loraList");
+  const installed = state.models.filter(m => m.kind === "lora" && m.installed);
+  list.innerHTML = "";
+
+  if (installed.length === 0) {
+    el("loraActiveCount").textContent = "0 installati";
+    const info = document.createElement("div");
+    info.className = "queue-meta";
+    info.style.fontSize = "11.5px";
+    info.innerHTML = `Nessun LoRA installato. <button type="button" class="btn-opt" onclick="openModelsModal()">Installa LoRA consigliati</button>`;
+    list.appendChild(info);
+    return;
+  }
+
+  let activeCount = 0;
+  installed.forEach(m => {
+    const st = state.loraChoices[m.filename] || { enabled: false, weight: m.default_weight ?? 0.6 };
+    state.loraChoices[m.filename] = st;
+    if (st.enabled) activeCount += 1;
+
+    const row = document.createElement("div");
+    row.className = "lora-item";
+    const top = document.createElement("div");
+    top.className = "lora-top";
+
+    const lbl = document.createElement("label");
+    lbl.className = "lora-check";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = st.enabled;
+    cb.onchange = () => {
+      state.lorasTouched = true;
+      st.enabled = cb.checked;
+      renderLorasPanel();
+    };
+    const nameSpan = document.createElement("span");
+    nameSpan.textContent = m.name;
+    lbl.appendChild(cb);
+    lbl.appendChild(nameSpan);
+
+    const wSpan = document.createElement("span");
+    wSpan.className = "queue-meta";
+    wSpan.style.fontSize = "11px";
+    wSpan.textContent = `peso ${st.weight.toFixed(2)}`;
+
+    top.appendChild(lbl);
+    top.appendChild(wSpan);
+
+    const sliderRow = document.createElement("div");
+    sliderRow.className = "lora-slider-row";
+    const slider = document.createElement("input");
+    slider.type = "range";
+    slider.min = "0.0";
+    slider.max = "1.5";
+    slider.step = "0.05";
+    slider.value = String(st.weight);
+    slider.oninput = () => {
+      state.lorasTouched = true;
+      st.weight = parseFloat(slider.value);
+      wSpan.textContent = `peso ${st.weight.toFixed(2)}`;
+    };
+    sliderRow.appendChild(slider);
+
+    row.appendChild(top);
+    row.appendChild(sliderRow);
+    list.appendChild(row);
+  });
+
+  el("loraActiveCount").textContent = `${activeCount} attiv${activeCount === 1 ? "o" : "i"}`;
+}
+
+function renderModelsModal() {
+  const body = el("modelsModalBody");
+  body.innerHTML = "";
+  const checkpoints = state.models.filter(m => m.kind === "checkpoint");
+  const loras = state.models.filter(m => m.kind === "lora");
+  const videoEngines = state.models.filter(m => m.kind === "video_engine");
+  const companions = state.models.filter(m => m.kind === "companion");
+
+  const addSection = (title, items) => {
+    if (!items || items.length === 0) return;
+    const h = document.createElement("div");
+    h.className = "sec-label";
+    h.style.marginTop = "4px";
+    h.innerHTML = `<span>${title}</span>`;
+    body.appendChild(h);
+
+    items.forEach(m => {
+      const row = document.createElement("div");
+      row.className = "model-row";
+
+      const meta = document.createElement("div");
+      meta.className = "model-meta";
+      const tagKind = m.kind === "lora"
+        ? "LoRA"
+        : m.kind === "video_engine"
+          ? "Video Engine"
+          : m.kind === "companion"
+            ? "Companion"
+            : "Checkpoint";
+      const statusTag = m.installed
+        ? `<span class="model-tag ok">${tr("tagInstalled")}</span>`
+        : m.status === "downloading"
+          ? `<span class="model-tag">Download ${m.progress_pct}%</span>`
+          : `<span class="model-tag">${formatBytes(m.size_bytes)}</span>`;
+      meta.innerHTML = `<div class="model-title"></div><div class="model-desc"></div>`;
+      meta.querySelector(".model-title").innerHTML = `${escapeHtml(m.name)} <span class="model-tag">${tagKind}</span> ${statusTag}`;
+      let desc = m.description || m.filename;
+      if (m.status === "downloading") {
+        desc += ` — ${formatBytes(m.downloaded_bytes)} / ${formatBytes(m.size_bytes)}`;
+      } else if (m.status === "failed" && m.error) {
+        desc = `Error: ${m.error}`;
+      }
+      meta.querySelector(".model-desc").textContent = desc;
+
+      const act = document.createElement("div");
+      act.className = "model-actions";
+      if (m.installed) {
+        act.innerHTML = `<span class="queue-meta" style="color:var(--green);">${tr("tagReady")}</span>`;
+      } else if (m.status === "downloading") {
+        act.innerHTML = `<div class="progress-track"><div class="progress-fill" style="width:${m.progress_pct}%"></div></div>`;
+      } else {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn-secondary";
+        btn.textContent = m.status === "failed" ? tr("btnRetry") : tr("btnDownload");
+        btn.onclick = () => installModel(m.id);
+        act.appendChild(btn);
+      }
+
+      row.appendChild(meta);
+      row.appendChild(act);
+      body.appendChild(row);
+    });
+  };
+
+  addSection(tr("secCkpt"), checkpoints);
+  addSection(tr("secVid"), videoEngines);
+  addSection(tr("secComp"), companions);
+  addSection(tr("secLora"), loras);
+}
+
+function openModelsModal() {
+  el("modelsModal").classList.add("open");
+  refreshModels();
+}
+
+function closeModelsModal() {
+  el("modelsModal").classList.remove("open");
+}
+
+async function refreshModels() {
+  try {
+    const res = await fetch("/api/models");
+    if (!res.ok) return;
+    const data = await res.json();
+    const prevReady = state.models.filter(m => m.installed).map(m => m.filename).join(",");
+    state.models = data.models || [];
+    state.defaultCheckpoint = data.default_checkpoint || null;
+    const nowReady = state.models.filter(m => m.installed).map(m => m.filename).join(",");
+
+    renderCheckpointsSelect();
+    const has5b = state.models.some(m => m.id === "wan22_ti2v_5b" && m.installed);
+    const hasVae22 = state.models.some(m => m.id === "wan22_vae" && m.installed);
+    if (has5b && hasVae22) {
+      state.wan22Ready = true;
+    }
+    updateVideoEngineOptions();
+    if (prevReady !== nowReady || Object.keys(state.loraChoices).length === 0) {
+      syncDefaultLorasForCheckpoint();
+    } else {
+      renderLorasPanel();
+    }
+    if (el("modelsModal").classList.contains("open")) {
+      renderModelsModal();
+    }
+
+    const anyDownloading = state.models.some(m => m.status === "downloading");
+    if (anyDownloading && !state.modelsPollTimer) {
+      state.modelsPollTimer = setInterval(refreshModels, 1500);
+    } else if (!anyDownloading && state.modelsPollTimer) {
+      clearInterval(state.modelsPollTimer);
+      state.modelsPollTimer = null;
+      showToast("Modello installato e pronto!");
+    }
+  } catch (_) {}
+}
+
+async function installModel(id) {
+  try {
+    const res = await fetch("/api/models/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id })
+    });
+    const data = await res.json();
+    showToast(data.message || data.error || "Richiesta inviata");
+    await refreshModels();
+  } catch (_) {
+    showToast("Errore avvio download.");
+  }
+}
+
+async function optimizeCurrentPrompt() {
+  const prompt = el("promptInput").value.trim();
+  if (!prompt) {
+    showToast(tr("toastNeedPrompt"));
+    el("promptInput").focus();
+    return;
+  }
+  const btn = el("btnOptimizePrompt");
+  btn.disabled = true;
+  btn.textContent = tr("optBusy");
+  try {
+    const res = await fetch("/api/prompt/optimize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, mode: state.mode, style_id: state.styleId })
+    });
+    if (!res.ok) throw new Error("http");
+    const data = await res.json();
+    el("promptInput").value = data.prompt;
+    if (data.negative_prompt) {
+      el("negInput").value = data.negative_prompt;
+    }
+    showToast(data.source === "llm" || data.source === "llm-cpu"
+      ? "Prompt optimized (LLM)"
+      : "LLM offline: prompt kept untouched, anatomical negative added");
+  } catch (_) {
+    showToast("Optimizer unreachable.");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = tr("optBtn");
+  }
+}
+
+async function uploadPhotoFile(file) {
+  if (!file) return;
+  const fd = new FormData();
+  fd.append("file", file);
+  showToast("Caricamento foto...");
+  try {
+    const res = await fetch("/api/uploads", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "Upload fallito");
+      return;
+    }
+    setInitSource({
+      uploadId: data.id,
+      thumbUrl: data.preview_url,
+      title: "Foto caricata dal PC",
+      meta: `${file.name} · pronta per ${state.mode === "video" ? "Video 6s" : "Img2Img"}`
+    });
+    showToast("Foto agganciata! Ora scegli Immagine (varia) o Video (anima).");
+  } catch (_) {
+    showToast("Errore di rete durante l'upload.");
+  }
+}
+
+function renderStyles() {
+  const grid = el("stylesGrid");
+  grid.innerHTML = "";
+  state.styles.forEach(st => {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "style-card" + (st.id === state.styleId ? " active" : "");
+    card.title = st.description;
+    card.innerHTML = `<div class="style-name"></div><div class="style-cat"></div>`;
+    card.querySelector(".style-name").textContent = st.name;
+    card.querySelector(".style-cat").textContent = st.category;
+    card.onclick = () => {
+      state.styleId = st.id;
+      el("selectedStyleLabel").textContent = st.name;
+      renderStyles();
+    };
+    grid.appendChild(card);
+  });
+}
+
+async function refreshHardware() {
+  try {
+    const res = await fetch("/api/hardware");
+    if (!res.ok) return;
+    const hw = await res.json();
+    el("gpuName").textContent = hw.gpu_name.replace("NVIDIA GeForce ", "");
+    const vPct = hw.vram_total_mib > 0 ? Math.round((hw.vram_used_mib / hw.vram_total_mib) * 100) : 0;
+    el("vramBar").style.width = `${vPct}%`;
+    el("vramText").textContent = `${hw.vram_used_mib}/${hw.vram_total_mib} MiB`;
+
+    const ramUsed = Math.max(0, hw.ram_total_mib - hw.ram_avail_mib);
+    const rPct = hw.ram_total_mib > 0 ? Math.round((ramUsed / hw.ram_total_mib) * 100) : 0;
+    el("ramBar").style.width = `${rPct}%`;
+    el("ramText").textContent = `${(ramUsed / 1024).toFixed(1)}/${(hw.ram_total_mib / 1024).toFixed(1)} GiB`;
+
+    const gpuBusy = hw.vram_total_mib > 0 && hw.vram_free_mib < 1500;
+    const busyColor = state.gpuBrokerAvailable ? "#e08d45" : "#f06565";
+    el("vramText").style.color = gpuBusy ? busyColor : "";
+    el("vramBar").style.background = gpuBusy ? busyColor : "";
+    const badge = el("profileBadge");
+    badge.classList.toggle("busy", gpuBusy && !state.gpuBrokerAvailable);
+    badge.style.color = (gpuBusy && state.gpuBrokerAvailable) ? "#e08d45" : "";
+    badge.style.borderColor = (gpuBusy && state.gpuBrokerAvailable) ? "rgba(224, 141, 69, 0.45)" : "";
+    badge.textContent = gpuBusy
+      ? (state.gpuBrokerAvailable
+          ? "LLM in VRAM · gpu-broker auto"
+          : `GPU occupata (${hw.vram_free_mib} MiB liberi)`)
+      : hw.profile_label;
+  } catch (_) {}
+}
+
+async function refreshJobs() {
+  try {
+    const res = await fetch("/api/jobs");
+    if (!res.ok) return;
+    state.jobs = await res.json();
+    renderQueueCard();
+    renderGallery();
+    if (!state.selectedJobId) {
+      const firstDone = state.jobs.find(j => j.status === "completed");
+      if (firstDone) {
+        selectJob(firstDone.id);
+      }
+    } else {
+      const current = state.jobs.find(j => j.id === state.selectedJobId);
+      if (current && (current.status !== "completed" || !el("stageViewport").dataset.renderedId?.includes(current.id))) {
+        renderStage(current);
+      }
+    }
+  } catch (_) {}
+}
+
+function renderQueueCard() {
+  const running = state.jobs.find(j => j.status === "running");
+  const queued = state.jobs.filter(j => j.status === "queued");
+  const card = el("queueCard");
+
+  if (!running && queued.length === 0) {
+    card.classList.remove("visible");
+    return;
+  }
+  card.classList.add("visible");
+  const active = running || queued[queued.length - 1];
+  const modeTag = active.mode === "video" ? "Video" : "Immagine";
+  const qSuffix = queued.length > 0 ? ` · +${queued.length} in coda` : "";
+  el("queuePhase").textContent = `[${modeTag}] ${active.phase}${qSuffix}`;
+  el("queueLog").textContent = active.last_log || active.prompt;
+  el("queueStats").textContent = `${active.progress_pct}%`;
+  el("queueBar").style.width = `${active.progress_pct}%`;
+  el("btnCancelActive").onclick = () => cancelJob(active.id);
+}
+
+function selectJob(id) {
+  state.selectedJobId = id;
+  const job = state.jobs.find(j => j.id === id);
+  if (job) renderStage(job);
+  renderGallery();
+}
+
+function renderStage(job) {
+  const vp = el("stageViewport");
+  const footer = el("stageFooter");
+
+  if (job.status !== "completed") {
+    vp.dataset.renderedId = "";
+    footer.style.display = "none";
+    const errText = job.error ? `<p style="color:#f06565;margin-top:8px;">${escapeHtml(job.error)}</p>` : "";
+    vp.innerHTML = `<div class="stage-empty"><h2>${escapeHtml(job.phase)} (${job.progress_pct}%)</h2><p>${escapeHtml(job.prompt)}</p>${errText}</div>`;
+    return;
+  }
+
+  const key = `${job.id}:${job.status}`;
+  if (vp.dataset.renderedId !== key) {
+    vp.dataset.renderedId = key;
+    const url = `/api/outputs/${job.id}/media`;
+    vp.innerHTML = "";
+    if (job.mode === "image") {
+      const img = document.createElement("img");
+      img.src = url;
+      img.alt = job.prompt;
+      vp.appendChild(img);
+    } else {
+      const vid = document.createElement("video");
+      vid.src = url;
+      vid.controls = true;
+      vid.autoplay = true;
+      vid.loop = true;
+      vid.muted = true;
+      vid.playsInline = true;
+      vp.appendChild(vid);
+    }
+  }
+
+  footer.style.display = "flex";
+  el("stagePrompt").textContent = job.prompt;
+  el("stagePrompt").title = job.prompt;
+  const pills = el("stagePills");
+  pills.innerHTML = "";
+  const items = [
+    job.mode === "video" ? "VIDEO" : "IMG",
+    job.mode === "video" && job.duration_secs
+      ? `${job.duration_secs}s (${job.num_segments || 1} bl.)`
+      : "",
+    `${job.width}×${job.height}`,
+    `${job.steps} step`,
+    `seed ${job.seed}`,
+    job.elapsed_secs ? `${job.elapsed_secs}s` : "",
+    job.model_used
+  ].filter(Boolean);
+  items.forEach(txt => {
+    const sp = document.createElement("span");
+    sp.textContent = txt;
+    pills.appendChild(sp);
+  });
+
+  const dl = el("btnDownload");
+  dl.href = `/api/outputs/${job.id}/media`;
+  dl.download = job.output_file || (job.mode === "video" ? "video.mp4" : "image.png");
+
+  el("btnReuseParams").onclick = () => {
+    el("promptInput").value = job.prompt || "";
+    el("negInput").value = job.negative_prompt || "";
+    el("widthInput").value = String(job.width);
+    el("heightInput").value = String(job.height);
+    el("stepsInput").value = String(job.steps);
+    el("cfgInput").value = String(job.cfg_scale);
+    el("seedInput").value = String(job.seed);
+    state.styleId = job.style_id || "none";
+    const found = state.styles.find(s => s.id === state.styleId);
+    el("selectedStyleLabel").textContent = found ? found.name : state.styleId;
+    if (job.mode === "image" && job.checkpoint) {
+      state.selectedCheckpoint = job.checkpoint;
+      if (Array.from(el("checkpointSelect").options).some(o => o.value === job.checkpoint)) {
+        el("checkpointSelect").value = job.checkpoint;
+      }
+    }
+    if (job.mode === "video" && job.video_engine) {
+      if (job.video_engine !== "wan22_5b" || state.wan22Ready) {
+        state.videoEngine = job.video_engine;
+        el("videoEngineSelect").value = job.video_engine;
+        updateVideoEngineOptions();
+        updateGenerateLabel();
+        renderPresets();
+      }
+    }
+    renderStyles();
+    showToast(`Parametri e seed ${job.seed} ripristinati!`);
+  };
+
+  el("btnAnimatePrompt").style.display = job.mode === "image" ? "inline-flex" : "none";
+  el("btnAnimatePrompt").onclick = () => {
+    setMode("video");
+    setInitSource({
+      jobId: job.id,
+      thumbUrl: `/api/outputs/${job.id}/thumb`,
+      title: "Immagine di partenza agganciata",
+      meta: `${job.width}×${job.height} · seed ${job.seed}`
+    });
+    el("promptInput").value = job.prompt;
+    el("negInput").value = job.negative_prompt || "";
+    state.styleId = job.style_id || "none";
+    const found = state.styles.find(s => s.id === state.styleId);
+    el("selectedStyleLabel").textContent = found ? found.name : state.styleId;
+    el("durationSelect").value = "6";
+    updateDurationHint();
+    renderStyles();
+    showToast("Immagine agganciata in Video 6s — premi Accoda Video!");
+  };
+
+  el("btnImg2Img").style.display = job.mode === "image" ? "inline-flex" : "none";
+  el("btnImg2Img").onclick = () => {
+    setMode("image");
+    setInitSource({
+      jobId: job.id,
+      thumbUrl: `/api/outputs/${job.id}/thumb`,
+      title: "Immagine di partenza (Img2Img)",
+      meta: `${job.width}×${job.height} · seed ${job.seed}`
+    });
+    el("promptInput").value = job.prompt;
+    el("negInput").value = job.negative_prompt || "";
+    el("widthInput").value = String(job.width);
+    el("heightInput").value = String(job.height);
+    state.styleId = job.style_id || "none";
+    const found = state.styles.find(s => s.id === state.styleId);
+    el("selectedStyleLabel").textContent = found ? found.name : state.styleId;
+    renderStyles();
+    showToast("Immagine agganciata in Img2Img — regola 'Forza modifica' e genera!");
+  };
+
+  el("btnDeleteStage").onclick = () => deleteJob(job.id);
+}
+
+function renderGallery() {
+  const grid = el("galleryGrid");
+  el("galleryCount").textContent = tr("galleryItems", { n: state.jobs.length });
+  grid.innerHTML = "";
+
+  state.jobs.forEach(job => {
+    const card = document.createElement("div");
+    card.className = "thumb-card" + (job.id === state.selectedJobId ? " active" : "");
+    card.onclick = () => selectJob(job.id);
+
+    const media = document.createElement("div");
+    media.className = "thumb-media";
+    const badge = document.createElement("span");
+    badge.className = "badge-type" + (job.mode === "video" ? " vid" : "");
+    badge.textContent = job.mode === "video"
+      ? (job.duration_secs ? `VID ${job.duration_secs}s` : "VID")
+      : "IMG";
+    media.appendChild(badge);
+
+    if (job.status !== "running") {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "card-del";
+      delBtn.title = "Elimina";
+      delBtn.textContent = "×";
+      delBtn.onclick = ev => {
+        ev.stopPropagation();
+        deleteJob(job.id);
+      };
+      media.appendChild(delBtn);
+    }
+
+    if (job.status === "completed") {
+      const img = document.createElement("img");
+      img.src = `/api/outputs/${job.id}/thumb`;
+      img.loading = "lazy";
+      media.appendChild(img);
+    } else {
+      const ph = document.createElement("span");
+      ph.className = "queue-meta";
+      ph.textContent = job.status === "running" ? `${job.progress_pct}%` : job.status;
+      media.appendChild(ph);
+    }
+
+    const body = document.createElement("div");
+    body.className = "thumb-body";
+    const pEl = document.createElement("div");
+    pEl.className = "thumb-prompt";
+    pEl.textContent = job.prompt;
+
+    const sub = document.createElement("div");
+    sub.className = "thumb-sub";
+    const st = document.createElement("span");
+    st.className = `status-dot st-${job.status}`;
+    st.textContent = statusLabel(job.status);
+    const right = document.createElement("span");
+    right.textContent = job.elapsed_secs ? `${job.elapsed_secs}s` : `${job.width}×${job.height}`;
+    sub.appendChild(st);
+    sub.appendChild(right);
+
+    body.appendChild(pEl);
+    body.appendChild(sub);
+    card.appendChild(media);
+    card.appendChild(body);
+    grid.appendChild(card);
+  });
+}
+
+function statusLabel(s) {
+  return {
+    queued: tr("stQueued"),
+    running: tr("stRunning"),
+    completed: tr("stDone"),
+    failed: tr("stFailed"),
+    cancelled: tr("stCancelled")
+  }[s] || s;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, ch => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[ch]));
+}
+
+async function submitJob() {
+  const prompt = el("promptInput").value.trim();
+  if (!prompt) {
+    showToast("Inserisci un prompt prima di generare.");
+    el("promptInput").focus();
+    return;
+  }
+  const payload = {
+    mode: state.mode,
+    prompt,
+    negative_prompt: el("negInput").value.trim(),
+    style_id: state.styleId,
+    width: parseInt(el("widthInput").value, 10),
+    height: parseInt(el("heightInput").value, 10),
+    steps: parseInt(el("stepsInput").value, 10),
+    cfg_scale: parseFloat(el("cfgInput").value),
+    seed: parseInt(el("seedInput").value, 10),
+  };
+
+  if (state.initJobId) payload.init_job_id = state.initJobId;
+  if (state.initUploadId) payload.init_upload_id = state.initUploadId;
+
+  if (state.mode === "video") {
+    payload.video_engine = el("videoEngineSelect").value || "wan21";
+    payload.duration_secs = parseInt(el("durationSelect").value, 10);
+    payload.video_frames = parseInt(el("framesInput").value, 10);
+    payload.fps = parseInt(el("fpsInput").value, 10);
+  } else {
+    const ckpt = el("checkpointSelect").value;
+    if (ckpt) payload.checkpoint = ckpt;
+    const activeLoras = Object.entries(state.loraChoices)
+      .filter(([, cfg]) => cfg.enabled && cfg.weight !== 0)
+      .map(([name, cfg]) => ({ name, weight: cfg.weight }));
+    if (activeLoras.length > 0) payload.loras = activeLoras;
+    if (state.initJobId || state.initUploadId) {
+      payload.strength = parseFloat(el("strengthInput").value);
+    }
+  }
+
+  const batchCount = state.mode === "image" ? (parseInt(el("batchSelect").value, 10) || 1) : 1;
+
+  el("btnGenerate").disabled = true;
+  try {
+    const endpoint = batchCount > 1 ? "/api/jobs/batch" : "/api/jobs";
+    const body = batchCount > 1 ? { ...payload, count: batchCount } : payload;
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "Richiesta non valida");
+      return;
+    }
+    const firstJob = Array.isArray(data) ? data[0] : data;
+    state.selectedJobId = firstJob.id;
+    showToast(batchCount > 1
+      ? `${batchCount} varianti accodate!`
+      : (state.mode === "image"
+        ? "Immagine in coda!"
+        : (state.videoEngine === "wan22_5b" ? "Video Wan 2.2 5B in coda!" : "Video Wan 2.1 in coda!")));
+    await refreshJobs();
+    renderStage(firstJob);
+  } catch (_) {
+    showToast("Errore di rete verso il server.");
+  } finally {
+    el("btnGenerate").disabled = false;
+  }
+}
+
+async function cancelJob(id) {
+  try {
+    await fetch(`/api/jobs/${id}/cancel`, { method: "POST" });
+    showToast("Richiesta di annullamento inviata.");
+    await refreshJobs();
+  } catch (_) {}
+}
+
+async function deleteJob(id) {
+  try {
+    const res = await fetch(`/api/jobs/${id}`, { method: "DELETE" });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.error || "Impossibile eliminare.");
+      return;
+    }
+    if (state.selectedJobId === id) {
+      state.selectedJobId = null;
+      el("stageViewport").dataset.renderedId = "";
+      el("stageFooter").style.display = "none";
+      el("stageViewport").innerHTML = `<div class="stage-empty"><h2>Elemento rimosso</h2><p>Seleziona un altro elemento dalla galleria o creane uno nuovo.</p></div>`;
+    }
+    if (state.initJobId === id) {
+      setInitSource(null);
+    }
+    showToast("Eliminato dalla galleria.");
+    await refreshJobs();
+  } catch (_) {
+    showToast("Errore di rete.");
+  }
+}
+
+async function init() {
+  el("btnModeImage").onclick = () => setMode("image");
+  el("btnModeVideo").onclick = () => setMode("video");
+  el("btnGenerate").onclick = submitJob;
+  el("btnRandSeed").onclick = () => { el("seedInput").value = "-1"; };
+  el("btnClearInit").onclick = () => setInitSource(null);
+  el("btnOptimizePrompt").onclick = optimizeCurrentPrompt;
+  el("btnModelsModal").onclick = openModelsModal;
+  el("btnCloseModelsModal").onclick = closeModelsModal;
+  el("modelsModal").onclick = ev => { if (ev.target === el("modelsModal")) closeModelsModal(); };
+  document.addEventListener("keydown", ev => { if (ev.key === "Escape") closeModelsModal(); });
+
+  el("btnUploadPhoto").onclick = () => el("uploadInput").click();
+  el("uploadInput").onchange = ev => {
+    const f = ev.target.files?.[0];
+    if (f) uploadPhotoFile(f);
+    ev.target.value = "";
+  };
+  const comp = el("composerPanel");
+  comp.addEventListener("dragover", ev => { ev.preventDefault(); comp.classList.add("drag-over"); });
+  comp.addEventListener("dragleave", () => comp.classList.remove("drag-over"));
+  comp.addEventListener("drop", ev => {
+    ev.preventDefault();
+    comp.classList.remove("drag-over");
+    const f = ev.dataTransfer?.files?.[0];
+    if (f && f.type.startsWith("image/")) uploadPhotoFile(f);
+  });
+
+  el("strengthInput").oninput = () => {
+    el("strengthVal").textContent = parseFloat(el("strengthInput").value).toFixed(2);
+  };
+  el("batchSelect").onchange = updateGenerateLabel;
+  el("checkpointSelect").onchange = () => {
+    state.selectedCheckpoint = el("checkpointSelect").value;
+    const found = state.models.find(m => m.filename === state.selectedCheckpoint);
+    if (found) {
+      if (found.recommended_steps) el("stepsInput").value = String(found.recommended_steps);
+      if (found.recommended_cfg) el("cfgInput").value = String(found.recommended_cfg);
+      el("presetSummary").textContent = `${el("widthInput").value}×${el("heightInput").value} · ${el("stepsInput").value} step · CFG ${el("cfgInput").value}`;
+    }
+    syncDefaultLorasForCheckpoint();
+  };
+
+  el("videoEngineSelect").onchange = () => {
+    state.videoEngine = el("videoEngineSelect").value || "wan21";
+    state.activePresetIdx = 0;
+    updateVideoEngineOptions();
+    updateGenerateLabel();
+    renderPresets();
+    applyPreset(0);
+  };
+  el("durationSelect").onchange = updateDurationHint;
+  el("framesInput").onchange = updateDurationHint;
+  el("fpsInput").onchange = updateDurationHint;
+  el("widthInput").onchange = updateDurationHint;
+  el("heightInput").onchange = updateDurationHint;
+  el("stepsInput").onchange = updateDurationHint;
+  el("promptInput").addEventListener("keydown", e => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      submitJob();
+    }
+  });
+
+  el("langSelect").onchange = () => applyLanguage(el("langSelect").value);
+  applyLanguage(detectInitialLang());
+  setMode("image");
+
+  await Promise.all([
+    (async () => {
+      try {
+        const res = await fetch("/api/styles");
+        if (res.ok) {
+          state.styles = await res.json();
+          const found = state.styles.find(s => s.id === state.styleId);
+          if (found) el("selectedStyleLabel").textContent = found.name;
+          renderStyles();
+        }
+      } catch (_) {}
+    })(),
+    (async () => {
+      try {
+        const res = await fetch("/api/health");
+        if (res.ok) {
+          const health = await res.json();
+          state.gpuBrokerAvailable = Boolean(health.gpu_broker_available);
+          state.wan22Ready = Boolean(health.wan22_ready);
+          updateVideoEngineOptions();
+        }
+      } catch (_) {}
+    })(),
+    refreshModels()
+  ]);
+
+  await Promise.all([refreshHardware(), refreshJobs()]);
+  setInterval(refreshJobs, 1500);
+  setInterval(refreshHardware, 5000);
+}
+
+init();
+</script>
+</body>
+</html>

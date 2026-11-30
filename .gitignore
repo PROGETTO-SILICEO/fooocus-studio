@@ -1,0 +1,6 @@
+/target
+/outputs
+*.log
+*.part
+DIARIO_LAVORI.md
+.DS_Store

@@ -1,0 +1,22 @@
+[package]
+name = "fooocus-studio"
+version = "0.4.1"
+edition = "2021"
+rust-version = "1.87"
+description = "Lightweight Fooocus-style image & video studio in pure Rust over stable-diffusion.cpp, tuned for 6-8 GB VRAM and 12 GB RAM GPUs"
+license = "MIT"
+repository = "https://github.com/PROGETTO-SILICEO/fooocus-studio"
+keywords = ["stable-diffusion", "wan", "sdxl", "rust", "ai-studio"]
+
+[dependencies]
+axum = { version = "0.7", features = ["multipart"] }
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io"] }
+tower-http = { version = "0.5", features = ["trace"] }
+uuid = { version = "1", features = ["v4", "serde"] }

@@ -1,0 +1,32 @@
+name: Check Catalog Links
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+jobs:
+  verify-huggingface-urls:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify every model URL in src/catalog.rs returns HTTP 200
+        run: |
+          python3 - <<'PY'
+          import re, sys, urllib.request
+
+          src = open("src/catalog.rs", encoding="utf-8").read()
+          urls = re.findall(r'url:\s*"([^"]+)"', src)
+          assert urls, "No catalog URLs found!"
+          failed = []
+          for u in urls:
+              try:
+                  req = urllib.request.Request(u, method="HEAD", headers={"User-Agent": "fooocus-studio-ci"})
+                  with urllib.request.urlopen(req, timeout=20) as r:
+                      print(f"OK {r.status}: {u} (len={r.headers.get('Content-Length')})")
+              except Exception as e:
+                  print(f"FAIL: {u} -> {e}", file=sys.stderr)
+                  failed.append((u, str(e)))
+          if failed:
+              sys.exit(1)
+          PY

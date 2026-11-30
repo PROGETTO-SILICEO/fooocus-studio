@@ -1,0 +1,2363 @@
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Instant;
+
+use axum::http::StatusCode;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::process::Command;
+use tokio::sync::{mpsc, watch, Mutex, Notify};
+use uuid::Uuid;
+
+use crate::catalog::{is_safe_safetensors_name, resolve_default_image_checkpoint, safetensors_stem};
+use crate::hardware::{detect_hardware, recommended_flags};
+use crate::prompt_opt::{merge_negative, DEFAULT_IMAGE_NEGATIVE};
+use crate::styles::apply_style;
+
+#[derive(Debug, Clone)]
+pub struct AppConfig {
+    pub sd_cli: PathBuf,
+    pub models_dir: PathBuf,
+    pub output_dir: PathBuf,
+    pub ffmpeg_bin: String,
+    pub gpu_broker: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JobMode {
+    Image,
+    Video,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JobStatus {
+    Queued,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LoraSelection {
+    pub name: String,
+    pub weight: f32,
+}
+
+pub const VIDEO_ENGINE_WAN21: &str = "wan21";
+pub const VIDEO_ENGINE_WAN22_5B: &str = "wan22_5b";
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct JobRequest {
+    pub mode: JobMode,
+    pub prompt: String,
+    #[serde(default)]
+    pub negative_prompt: String,
+    #[serde(default = "default_style_id")]
+    pub style_id: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub steps: Option<u32>,
+    pub cfg_scale: Option<f32>,
+    pub seed: Option<i64>,
+    pub video_frames: Option<u32>,
+    pub fps: Option<u32>,
+    pub duration_secs: Option<u32>,
+    pub init_job_id: Option<Uuid>,
+    #[serde(default)]
+    pub checkpoint: Option<String>,
+    #[serde(default)]
+    pub loras: Vec<LoraSelection>,
+    #[serde(default)]
+    pub init_upload_id: Option<Uuid>,
+    #[serde(default)]
+    pub strength: Option<f32>,
+    #[serde(default)]
+    pub video_engine: Option<String>,
+}
+
+fn default_style_id() -> String {
+    "none".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JobRecord {
+    pub id: Uuid,
+    pub mode: JobMode,
+    pub status: JobStatus,
+    pub prompt: String,
+    pub negative_prompt: String,
+    pub styled_prompt: String,
+    pub styled_negative: String,
+    pub style_id: String,
+    pub width: u32,
+    pub height: u32,
+    pub steps: u32,
+    pub cfg_scale: f32,
+    pub seed: i64,
+    pub video_frames: Option<u32>,
+    pub fps: Option<u32>,
+    #[serde(default)]
+    pub duration_secs: Option<u32>,
+    #[serde(default)]
+    pub num_segments: Option<u32>,
+    #[serde(default)]
+    pub init_job_id: Option<Uuid>,
+    #[serde(default)]
+    pub checkpoint: Option<String>,
+    #[serde(default)]
+    pub loras: Vec<LoraSelection>,
+    #[serde(default)]
+    pub init_upload_id: Option<Uuid>,
+    #[serde(default)]
+    pub strength: Option<f32>,
+    #[serde(default)]
+    pub video_engine: Option<String>,
+    pub model_used: String,
+    pub applied_flags: Vec<String>,
+    pub progress_pct: u8,
+    pub phase: String,
+    pub last_log: String,
+    pub error: Option<String>,
+    pub output_file: Option<String>,
+    pub thumb_file: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+    pub elapsed_secs: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ProgressStage {
+    Loading,
+    Conditioning,
+    Sampling,
+    VaeDecode,
+}
+
+pub struct ValidatedParams {
+    pub mode: JobMode,
+    pub prompt: String,
+    pub negative_prompt: String,
+    pub styled_prompt: String,
+    pub styled_negative: String,
+    pub style_id: String,
+    pub width: u32,
+    pub height: u32,
+    pub steps: u32,
+    pub cfg_scale: f32,
+    pub seed: i64,
+    pub video_frames: Option<u32>,
+    pub fps: Option<u32>,
+    pub duration_secs: Option<u32>,
+    pub num_segments: Option<u32>,
+    pub init_job_id: Option<Uuid>,
+    pub checkpoint: Option<String>,
+    pub loras: Vec<LoraSelection>,
+    pub init_upload_id: Option<Uuid>,
+    pub strength: Option<f32>,
+    pub video_engine: Option<String>,
+}
+
+/// Computes `(num_segments, frames_per_segment, total_frames)` for video jobs.
+pub fn compute_video_plan(
+    duration_secs: Option<u32>,
+    requested_frames: Option<u32>,
+) -> Result<(u32, u32, u32), String> {
+    let validate_frames = |f: u32| -> Result<u32, String> {
+        if !(5..=33).contains(&f) || !(f - 1).is_multiple_of(4) {
+            return Err(
+                "I frame video Wan 2.1 devono seguire 4n+1 tra 5 e 33 (es. 17, 25, 33).".into(),
+            );
+        }
+        Ok(f)
+    };
+
+    match duration_secs {
+        Some(d) => {
+            if !(2..=20).contains(&d) {
+                return Err("La durata video deve essere tra 2 e 20 secondi.".into());
+            }
+            if d <= 2 {
+                let f = validate_frames(requested_frames.unwrap_or(33))?;
+                Ok((1, f, f))
+            } else {
+                let segments = ((d as f32) / 2.0).ceil().clamp(1.0, 10.0) as u32;
+                let seg_frames = 33;
+                let total_frames = seg_frames + (segments - 1) * (seg_frames - 1);
+                Ok((segments, seg_frames, total_frames))
+            }
+        }
+        None => {
+            if let Some(f) = requested_frames {
+                let f = validate_frames(f)?;
+                Ok((1, f, f))
+            } else {
+                let segments = 3;
+                let seg_frames = 33;
+                let total_frames = seg_frames + (segments - 1) * (seg_frames - 1);
+                Ok((segments, seg_frames, total_frames))
+            }
+        }
+    }
+}
+
+/// Validates and normalizes incoming job creation parameters.
+pub fn validate_request(req: JobRequest) -> Result<ValidatedParams, String> {
+    let prompt = req.prompt.trim().to_string();
+    if prompt.is_empty() {
+        return Err("Il prompt non può essere vuoto.".to_string());
+    }
+    if prompt.chars().count() > 2000 {
+        return Err("Il prompt supera il limite di 2000 caratteri.".to_string());
+    }
+
+    let negative_prompt = req.negative_prompt.trim().to_string();
+    if negative_prompt.chars().count() > 2000 {
+        return Err("Il negative prompt supera il limite di 2000 caratteri.".to_string());
+    }
+
+    let style_id = if req.style_id.trim().is_empty() {
+        "none".to_string()
+    } else {
+        req.style_id.trim().to_string()
+    };
+    let (styled_prompt, mut styled_negative) = apply_style(&style_id, &prompt, &negative_prompt)?;
+
+    if req.init_job_id.is_some() && req.init_upload_id.is_some() {
+        return Err("Scegli una sola immagine iniziale (generata oppure caricata).".into());
+    }
+
+    let checkpoint = match req.checkpoint {
+        Some(raw) => {
+            let trimmed = raw.trim().to_string();
+            if trimmed.is_empty() {
+                None
+            } else if !is_safe_safetensors_name(&trimmed) {
+                return Err("Nome file checkpoint non valido (atteso .safetensors sicuro).".into());
+            } else {
+                Some(trimmed)
+            }
+        }
+        None => None,
+    };
+
+    if req.loras.len() > 4 {
+        return Err("Puoi selezionare al massimo 4 LoRA per generazione.".into());
+    }
+    let mut loras = Vec::with_capacity(req.loras.len());
+    for l in req.loras {
+        let trimmed = l.name.trim();
+        let fname = if trimmed.ends_with(".safetensors") {
+            trimmed.to_string()
+        } else {
+            format!("{trimmed}.safetensors")
+        };
+        if !is_safe_safetensors_name(&fname) {
+            return Err(format!("Nome LoRA non valido: {}", l.name));
+        }
+        if !l.weight.is_finite() || !(-2.0..=2.0).contains(&l.weight) {
+            return Err("Il peso di ogni LoRA deve essere tra -2.0 e 2.0.".into());
+        }
+        loras.push(LoraSelection {
+            name: fname,
+            weight: l.weight,
+        });
+    }
+
+    let strength = match req.strength {
+        Some(s) => {
+            if !s.is_finite() || !(0.15..=0.95).contains(&s) {
+                return Err("La forza Img2Img (strength) deve essere tra 0.15 e 0.95.".into());
+            }
+            Some(s)
+        }
+        None => None,
+    };
+
+    let seed = match req.seed {
+        Some(s) if s >= 0 => s,
+        _ => (Uuid::new_v4().as_u128() % (i32::MAX as u128 - 1) + 1) as i64,
+    };
+
+    match req.mode {
+        JobMode::Image => {
+            let width = req.width.unwrap_or(832);
+            let height = req.height.unwrap_or(1216);
+            let steps = req.steps.unwrap_or(6);
+            let cfg_scale = req.cfg_scale.unwrap_or(2.0);
+
+            if !(512..=1280).contains(&width) || !width.is_multiple_of(64) {
+                return Err("Larghezza immagine deve essere multipla di 64 tra 512 e 1280.".into());
+            }
+            if !(512..=1280).contains(&height) || !height.is_multiple_of(64) {
+                return Err("Altezza immagine deve essere multipla di 64 tra 512 e 1280.".into());
+            }
+            if !(1..=30).contains(&steps) {
+                return Err("Steps immagine deve essere tra 1 e 30.".into());
+            }
+            if !(1.0..=15.0).contains(&cfg_scale) {
+                return Err("CFG scale deve essere tra 1.0 e 15.0.".into());
+            }
+            if cfg_scale > 1.1 {
+                styled_negative = merge_negative(&styled_negative, DEFAULT_IMAGE_NEGATIVE);
+            }
+
+            Ok(ValidatedParams {
+                mode: JobMode::Image,
+                prompt,
+                negative_prompt,
+                styled_prompt,
+                styled_negative,
+                style_id,
+                width,
+                height,
+                steps,
+                cfg_scale,
+                seed,
+                video_frames: None,
+                fps: None,
+                duration_secs: None,
+                num_segments: None,
+                init_job_id: req.init_job_id,
+                checkpoint,
+                loras,
+                init_upload_id: req.init_upload_id,
+                strength,
+                video_engine: None,
+            })
+        }
+        JobMode::Video => {
+            let video_engine = match req.video_engine.as_deref().map(str::trim) {
+                None | Some("") | Some(VIDEO_ENGINE_WAN21) => VIDEO_ENGINE_WAN21.to_string(),
+                Some(VIDEO_ENGINE_WAN22_5B) => VIDEO_ENGINE_WAN22_5B.to_string(),
+                Some(other) => {
+                    return Err(format!(
+                        "Motore video non supportato: '{other}'. Valori ammessi: {VIDEO_ENGINE_WAN21}, {VIDEO_ENGINE_WAN22_5B}."
+                    ));
+                }
+            };
+            let is_wan22 = video_engine == VIDEO_ENGINE_WAN22_5B;
+
+            let width = req.width.unwrap_or(if is_wan22 { 832 } else { 512 });
+            let height = req.height.unwrap_or(if is_wan22 { 480 } else { 320 });
+            let steps = req.steps.unwrap_or(if is_wan22 { 20 } else { 15 });
+            let cfg_scale = req.cfg_scale.unwrap_or(6.0);
+            let fps = req.fps.unwrap_or(16);
+
+            if !(320..=832).contains(&width) || !width.is_multiple_of(32) {
+                return Err("Larghezza video deve essere multipla di 32 tra 320 e 832.".into());
+            }
+            if !(320..=832).contains(&height) || !height.is_multiple_of(32) {
+                return Err("Altezza video deve essere multipla di 32 tra 320 e 832.".into());
+            }
+            if is_wan22 && width.min(height) < 480 {
+                return Err(
+                    "Wan 2.2 TI2V 5B (VAE 16x16) richiede almeno 480px sul lato corto (es. 480x832 o 832x480)."
+                        .into(),
+                );
+            }
+            if !(5..=30).contains(&steps) {
+                return Err("Steps video deve essere tra 5 e 30.".into());
+            }
+            if !(8..=24).contains(&fps) {
+                return Err("FPS video deve essere tra 8 e 24.".into());
+            }
+            if !(1.0..=15.0).contains(&cfg_scale) {
+                return Err("CFG scale deve essere tra 1.0 e 15.0.".into());
+            }
+
+            let (num_segments, seg_frames, total_frames) =
+                compute_video_plan(req.duration_secs, req.video_frames)?;
+            let effective_duration = req
+                .duration_secs
+                .unwrap_or_else(|| ((total_frames as f32) / (fps as f32)).round().max(1.0) as u32);
+
+            Ok(ValidatedParams {
+                mode: JobMode::Video,
+                prompt,
+                negative_prompt,
+                styled_prompt,
+                styled_negative,
+                style_id,
+                width,
+                height,
+                steps,
+                cfg_scale,
+                seed,
+                video_frames: Some(seg_frames),
+                fps: Some(fps),
+                duration_secs: Some(effective_duration),
+                num_segments: Some(num_segments),
+                init_job_id: req.init_job_id,
+                checkpoint: None,
+                loras: Vec::new(),
+                init_upload_id: req.init_upload_id,
+                strength: None,
+                video_engine: Some(video_engine),
+            })
+        }
+    }
+}
+
+/// Wraps `sd-cli` with `gpu run` when `gpu_broker` exists on disk; otherwise invokes `sd-cli` directly.
+pub fn build_broker_command(
+    gpu_broker: Option<&Path>,
+    sd_cli: &Path,
+    sd_args: &[String],
+    need_mib: u64,
+) -> (PathBuf, Vec<String>) {
+    if let Some(broker) = gpu_broker.filter(|p| p.is_file()) {
+        let mut args = vec![
+            "run".to_string(),
+            "--name".to_string(),
+            "fooocus-studio".to_string(),
+            "--need".to_string(),
+            need_mib.to_string(),
+            "--ttl".to_string(),
+            "1800".to_string(),
+            "--".to_string(),
+            sd_cli.to_string_lossy().into_owned(),
+        ];
+        args.extend(sd_args.iter().cloned());
+        (broker.to_path_buf(), args)
+    } else {
+        (sd_cli.to_path_buf(), sd_args.to_vec())
+    }
+}
+
+struct QueueState {
+    jobs: HashMap<Uuid, JobRecord>,
+    order: Vec<Uuid>,
+    pending: VecDeque<Uuid>,
+    cancels: HashMap<Uuid, watch::Sender<bool>>,
+}
+
+pub struct JobQueue {
+    cfg: AppConfig,
+    state: Mutex<QueueState>,
+    notify: Notify,
+}
+
+impl JobQueue {
+    /// Creates a new queue, loads persisted history from `<output_dir>/history.json`,
+    /// and starts the sequential background worker.
+    pub async fn new(cfg: AppConfig) -> Result<Arc<Self>, String> {
+        tokio::fs::create_dir_all(&cfg.output_dir)
+            .await
+            .map_err(|e| format!("Impossibile creare output_dir {:?}: {e}", cfg.output_dir))?;
+
+        let history_path = cfg.output_dir.join("history.json");
+        let mut loaded: Vec<JobRecord> = match tokio::fs::read_to_string(&history_path).await {
+            Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+
+        let mut jobs = HashMap::new();
+        let mut order = Vec::new();
+        for mut job in loaded.drain(..) {
+            if matches!(job.status, JobStatus::Queued | JobStatus::Running) {
+                job.status = JobStatus::Failed;
+                job.phase = "Interrotto".to_string();
+                job.error = Some("Interrotto dal riavvio del server.".to_string());
+                job.finished_at = Some(Utc::now());
+            }
+            order.push(job.id);
+            jobs.insert(job.id, job);
+        }
+
+        let queue = Arc::new(Self {
+            cfg,
+            state: Mutex::new(QueueState {
+                jobs,
+                order,
+                pending: VecDeque::new(),
+                cancels: HashMap::new(),
+            }),
+            notify: Notify::new(),
+        });
+
+        queue.persist_history().await;
+
+        let worker_ref = Arc::clone(&queue);
+        tokio::spawn(async move {
+            worker_ref.worker_loop().await;
+        });
+
+        Ok(queue)
+    }
+
+    async fn prepare_record(&self, req: JobRequest) -> Result<JobRecord, String> {
+        let p = validate_request(req)?;
+        if let Some(init_id) = p.init_job_id {
+            let st = self.state.lock().await;
+            let Some(ref_job) = st.jobs.get(&init_id) else {
+                return Err("Immagine di riferimento (init_job_id) non trovata.".to_string());
+            };
+            if ref_job.status != JobStatus::Completed {
+                return Err("L'immagine di riferimento non è ancora completata.".to_string());
+            }
+        }
+        if let Some(upload_id) = p.init_upload_id {
+            if self.resolve_upload_path(upload_id).is_none() {
+                return Err("Immagine caricata (init_upload_id) non trovata su disco.".to_string());
+            }
+        }
+
+        Ok(JobRecord {
+            id: Uuid::new_v4(),
+            mode: p.mode,
+            status: JobStatus::Queued,
+            prompt: p.prompt,
+            negative_prompt: p.negative_prompt,
+            styled_prompt: p.styled_prompt,
+            styled_negative: p.styled_negative,
+            style_id: p.style_id,
+            width: p.width,
+            height: p.height,
+            steps: p.steps,
+            cfg_scale: p.cfg_scale,
+            seed: p.seed,
+            video_frames: p.video_frames,
+            fps: p.fps,
+            duration_secs: p.duration_secs,
+            num_segments: p.num_segments,
+            init_job_id: p.init_job_id,
+            checkpoint: p.checkpoint,
+            loras: p.loras,
+            init_upload_id: p.init_upload_id,
+            strength: p.strength,
+            video_engine: p.video_engine,
+            model_used: "pending".to_string(),
+            applied_flags: Vec::new(),
+            progress_pct: 0,
+            phase: "In coda".to_string(),
+            last_log: String::new(),
+            error: None,
+            output_file: None,
+            thumb_file: None,
+            created_at: Utc::now(),
+            started_at: None,
+            finished_at: None,
+            elapsed_secs: None,
+        })
+    }
+
+    pub async fn enqueue(&self, req: JobRequest) -> Result<JobRecord, String> {
+        let record = self.prepare_record(req).await?;
+        let id = record.id;
+        {
+            let mut st = self.state.lock().await;
+            st.order.push(id);
+            st.pending.push_back(id);
+            st.jobs.insert(id, record.clone());
+        }
+        self.persist_history().await;
+        self.notify.notify_one();
+        Ok(record)
+    }
+
+    pub async fn enqueue_batch(
+        &self,
+        req: JobRequest,
+        count: u32,
+    ) -> Result<Vec<JobRecord>, String> {
+        if !(1..=4).contains(&count) {
+            return Err("Il batch deve generare da 1 a 4 varianti.".to_string());
+        }
+        let mut records = Vec::with_capacity(count as usize);
+        for idx in 0..count {
+            let mut v_req = req.clone();
+            v_req.seed = match req.seed {
+                Some(s) if s >= 0 => Some(s + i64::from(idx)),
+                _ => None,
+            };
+            records.push(self.prepare_record(v_req).await?);
+        }
+        {
+            let mut st = self.state.lock().await;
+            for rec in &records {
+                st.order.push(rec.id);
+                st.pending.push_back(rec.id);
+                st.jobs.insert(rec.id, rec.clone());
+            }
+        }
+        self.persist_history().await;
+        self.notify.notify_one();
+        Ok(records)
+    }
+
+    pub async fn list_jobs(&self) -> Vec<JobRecord> {
+        let st = self.state.lock().await;
+        st.order
+            .iter()
+            .rev()
+            .filter_map(|id| st.jobs.get(id).cloned())
+            .collect()
+    }
+
+    pub async fn get_job(&self, id: Uuid) -> Option<JobRecord> {
+        let st = self.state.lock().await;
+        st.jobs.get(&id).cloned()
+    }
+
+    pub async fn cancel_job(&self, id: Uuid) -> Result<JobRecord, String> {
+        let updated = {
+            let mut st = self.state.lock().await;
+            let Some(job) = st.jobs.get(&id).cloned() else {
+                return Err("Job non trovato.".to_string());
+            };
+            match job.status {
+                JobStatus::Queued => {
+                    st.pending.retain(|qid| qid != &id);
+                    let entry = st.jobs.get_mut(&id).unwrap();
+                    entry.status = JobStatus::Cancelled;
+                    entry.phase = "Annullato".to_string();
+                    entry.finished_at = Some(Utc::now());
+                    entry.clone()
+                }
+                JobStatus::Running => {
+                    if let Some(tx) = st.cancels.get(&id) {
+                        let _ = tx.send(true);
+                    }
+                    let entry = st.jobs.get_mut(&id).unwrap();
+                    entry.phase = "Annullamento in corso...".to_string();
+                    entry.clone()
+                }
+                _ => return Err("Il job è già terminato.".to_string()),
+            }
+        };
+        self.persist_history().await;
+        Ok(updated)
+    }
+
+    pub async fn delete_job(&self, id: Uuid) -> Result<(), (StatusCode, String)> {
+        let files_to_delete: Vec<PathBuf> = {
+            let mut st = self.state.lock().await;
+            let Some(job) = st.jobs.get(&id).cloned() else {
+                return Err((StatusCode::NOT_FOUND, "Job non trovato.".to_string()));
+            };
+            if job.status == JobStatus::Running {
+                return Err((
+                    StatusCode::CONFLICT,
+                    "Impossibile eliminare un job in esecuzione: annullalo prima.".to_string(),
+                ));
+            }
+            st.order.retain(|oid| oid != &id);
+            st.pending.retain(|pid| pid != &id);
+            st.cancels.remove(&id);
+            st.jobs.remove(&id);
+
+            let mut paths = Vec::new();
+            for name in [&job.output_file, &job.thumb_file].into_iter().flatten() {
+                let p = Path::new(name);
+                if p.file_name().and_then(|s| s.to_str()) == Some(name.as_str()) {
+                    paths.push(self.cfg.output_dir.join(name));
+                }
+            }
+            paths
+        };
+
+        for path in files_to_delete {
+            let _ = tokio::fs::remove_file(path).await;
+        }
+        self.persist_history().await;
+        Ok(())
+    }
+
+    pub async fn save_upload(&self, bytes: &[u8]) -> Result<(Uuid, &'static str), String> {
+        const MAX_UPLOAD_BYTES: usize = 15 * 1024 * 1024;
+        if bytes.is_empty() {
+            return Err("File vuoto.".to_string());
+        }
+        if bytes.len() > MAX_UPLOAD_BYTES {
+            return Err("Immagine troppo grande (massimo 15 MB).".to_string());
+        }
+        let Some((ext, mime)) = detect_image_ext(bytes) else {
+            return Err("Formato non supportato: carica un file PNG, JPEG o WebP.".to_string());
+        };
+        let id = Uuid::new_v4();
+        let path = self
+            .cfg
+            .output_dir
+            .join(format!("upload_{}.{ext}", id.hyphenated()));
+        tokio::fs::write(&path, bytes)
+            .await
+            .map_err(|e| format!("Salvataggio upload fallito: {e}"))?;
+        Ok((id, mime))
+    }
+
+    pub fn resolve_upload_path(&self, id: Uuid) -> Option<(PathBuf, &'static str)> {
+        let stem = id.hyphenated().to_string();
+        for (ext, mime) in [("png", "image/png"), ("jpg", "image/jpeg"), ("webp", "image/webp")] {
+            let p = self.cfg.output_dir.join(format!("upload_{stem}.{ext}"));
+            if p.is_file() {
+                return Some((p, mime));
+            }
+        }
+        None
+    }
+
+    pub async fn resolve_media_path(&self, id: Uuid) -> Option<(PathBuf, &'static str)> {
+        let st = self.state.lock().await;
+        let job = st.jobs.get(&id)?;
+        if job.status != JobStatus::Completed {
+            return None;
+        }
+        let stem = id.hyphenated().to_string();
+        match job.mode {
+            JobMode::Image => {
+                let p = self.cfg.output_dir.join(format!("{stem}.png"));
+                p.is_file().then_some((p, "image/png"))
+            }
+            JobMode::Video => {
+                let p = self.cfg.output_dir.join(format!("{stem}.mp4"));
+                p.is_file().then_some((p, "video/mp4"))
+            }
+        }
+    }
+
+    pub async fn resolve_thumb_path(&self, id: Uuid) -> Option<(PathBuf, &'static str)> {
+        let st = self.state.lock().await;
+        let job = st.jobs.get(&id)?;
+        if job.status != JobStatus::Completed {
+            return None;
+        }
+        let stem = id.hyphenated().to_string();
+        match job.mode {
+            JobMode::Image => {
+                let p = self.cfg.output_dir.join(format!("{stem}.png"));
+                p.is_file().then_some((p, "image/png"))
+            }
+            JobMode::Video => {
+                let p = self.cfg.output_dir.join(format!("{stem}_thumb.png"));
+                p.is_file().then_some((p, "image/png"))
+            }
+        }
+    }
+
+    async fn worker_loop(&self) {
+        loop {
+            let next_id = {
+                let mut st = self.state.lock().await;
+                st.pending.pop_front()
+            };
+
+            let Some(id) = next_id else {
+                self.notify.notified().await;
+                continue;
+            };
+
+            self.run_single_job(id).await;
+        }
+    }
+
+    async fn run_single_job(&self, id: Uuid) {
+        let job = {
+            let mut st = self.state.lock().await;
+            let Some(entry) = st.jobs.get_mut(&id) else {
+                return;
+            };
+            if entry.status == JobStatus::Cancelled {
+                return;
+            }
+            entry.status = JobStatus::Running;
+            entry.started_at = Some(Utc::now());
+            entry.progress_pct = 2;
+            entry.phase = "Preparazione ambiente".to_string();
+            entry.clone()
+        };
+
+        let (cancel_tx, mut cancel_rx) = watch::channel(false);
+        {
+            let mut st = self.state.lock().await;
+            st.cancels.insert(id, cancel_tx);
+        }
+        self.persist_history().await;
+
+        let t0 = Instant::now();
+        let res = self.execute_job(&job, &mut cancel_rx).await;
+        let elapsed = t0.elapsed().as_secs_f64();
+
+        {
+            let mut st = self.state.lock().await;
+            st.cancels.remove(&id);
+            if let Some(entry) = st.jobs.get_mut(&id) {
+                entry.finished_at = Some(Utc::now());
+                entry.elapsed_secs = Some((elapsed * 100.0).round() / 100.0);
+                match res {
+                    Ok((out_file, thumb_file)) => {
+                        entry.status = JobStatus::Completed;
+                        entry.progress_pct = 100;
+                        entry.phase = "Completato".to_string();
+                        entry.output_file = Some(out_file);
+                        entry.thumb_file = thumb_file;
+                    }
+                    Err(JobExecError::Cancelled) => {
+                        entry.status = JobStatus::Cancelled;
+                        entry.phase = "Annullato".to_string();
+                        entry.error = Some("Annullato dall'utente.".to_string());
+                    }
+                    Err(JobExecError::Failed(msg)) => {
+                        entry.status = JobStatus::Failed;
+                        entry.phase = "Errore".to_string();
+                        entry.error = Some(msg);
+                    }
+                }
+            }
+        }
+        self.persist_history().await;
+    }
+
+    async fn execute_job(
+        &self,
+        job: &JobRecord,
+        cancel_rx: &mut watch::Receiver<bool>,
+    ) -> Result<(String, Option<String>), JobExecError> {
+        if !self.cfg.sd_cli.is_file() {
+            return Err(JobExecError::Failed(format!(
+                "sd-cli non trovato in {:?}",
+                self.cfg.sd_cli
+            )));
+        }
+
+        let hw = detect_hardware().await;
+        let has_broker = self.cfg.gpu_broker.as_ref().is_some_and(|p| p.is_file());
+        if !has_broker {
+            check_vram_headroom(hw.vram_total_mib, hw.vram_free_mib)
+                .map_err(JobExecError::Failed)?;
+        }
+        let rec = recommended_flags(&hw);
+        let stem = job.id.hyphenated().to_string();
+
+        match job.mode {
+            JobMode::Image => {
+                self.execute_image_job(job, &stem, &rec, cancel_rx).await
+            }
+            JobMode::Video => {
+                self.execute_video_job(job, &stem, &rec, cancel_rx).await
+            }
+        }
+    }
+
+    async fn resolve_init_source(
+        &self,
+        init_job_id: Option<Uuid>,
+        init_upload_id: Option<Uuid>,
+        label: &str,
+    ) -> Result<Option<PathBuf>, JobExecError> {
+        if let Some(init_id) = init_job_id {
+            let (p, _) = self.resolve_thumb_path(init_id).await.ok_or_else(|| {
+                JobExecError::Failed(format!("{label} non disponibile su disco."))
+            })?;
+            return Ok(Some(p));
+        }
+        if let Some(upload_id) = init_upload_id {
+            let (p, _) = self.resolve_upload_path(upload_id).ok_or_else(|| {
+                JobExecError::Failed(format!("{label} caricata non disponibile su disco."))
+            })?;
+            return Ok(Some(p));
+        }
+        Ok(None)
+    }
+
+    async fn execute_image_job(
+        &self,
+        job: &JobRecord,
+        stem: &str,
+        rec: &crate::hardware::RecommendedFlags,
+        cancel_rx: &mut watch::Receiver<bool>,
+    ) -> Result<(String, Option<String>), JobExecError> {
+        let ckpt_name = match &job.checkpoint {
+            Some(name) => {
+                if !is_safe_safetensors_name(name) {
+                    return Err(JobExecError::Failed("Nome checkpoint non valido.".into()));
+                }
+                name.clone()
+            }
+            None => resolve_default_image_checkpoint(&self.cfg.models_dir).ok_or_else(|| {
+                JobExecError::Failed(format!(
+                    "Nessun checkpoint SDXL trovato in {:?} (installa RealVisXL V5.0 Lightning o SDXL Turbo dalla UI).",
+                    self.cfg.models_dir
+                ))
+            })?,
+        };
+        let ckpt = self.cfg.models_dir.join(&ckpt_name);
+        let vae = self.cfg.models_dir.join("sdxl_vae.safetensors");
+        if !ckpt.is_file() || !vae.is_file() {
+            return Err(JobExecError::Failed(format!(
+                "Modelli SDXL mancanti in {:?} (servono {} e sdxl_vae.safetensors)",
+                self.cfg.models_dir, ckpt_name
+            )));
+        }
+
+        let mut prompt_with_loras = job.styled_prompt.clone();
+        let loras_dir = self.cfg.models_dir.join("loras");
+        let mut applied_flags = rec.image_extra_args.clone();
+        if !job.loras.is_empty() {
+            let mut lora_tags = Vec::with_capacity(job.loras.len());
+            for lora in &job.loras {
+                let l_path = loras_dir.join(&lora.name);
+                if !l_path.is_file() {
+                    return Err(JobExecError::Failed(format!(
+                        "LoRA '{}' non trovato in {:?}",
+                        lora.name, loras_dir
+                    )));
+                }
+                let l_stem = safetensors_stem(&lora.name);
+                lora_tags.push(format!("<lora:{l_stem}:{:.2}>", lora.weight));
+            }
+            prompt_with_loras.push(' ');
+            prompt_with_loras.push_str(&lora_tags.join(" "));
+            applied_flags.push("--lora-model-dir".into());
+            applied_flags.push(loras_dir.to_string_lossy().into_owned());
+            applied_flags.push("--lora-apply-mode".into());
+            applied_flags.push("auto".into());
+        }
+
+        let init_img = self
+            .resolve_init_source(
+                job.init_job_id,
+                job.init_upload_id,
+                "Immagine di partenza Img2Img",
+            )
+            .await?;
+
+        let out_name = format!("{stem}.png");
+        let out_path = self.cfg.output_dir.join(&out_name);
+        let mut args = vec![
+            "-m".into(),
+            ckpt.to_string_lossy().into_owned(),
+            "--vae".into(),
+            vae.to_string_lossy().into_owned(),
+            "-W".into(),
+            job.width.to_string(),
+            "-H".into(),
+            job.height.to_string(),
+            "--steps".into(),
+            job.steps.to_string(),
+            "--cfg-scale".into(),
+            format!("{:.2}", job.cfg_scale),
+            "--seed".into(),
+            job.seed.to_string(),
+            "-p".into(),
+            prompt_with_loras,
+        ];
+        if !job.styled_negative.is_empty() {
+            args.push("-n".into());
+            args.push(job.styled_negative.clone());
+        }
+        if !job.loras.is_empty() {
+            args.push("--lora-model-dir".into());
+            args.push(loras_dir.to_string_lossy().into_owned());
+            args.push("--lora-apply-mode".into());
+            args.push("auto".into());
+        }
+        if let Some(ref init_path) = init_img {
+            let strength = job.strength.unwrap_or(0.65);
+            args.push("-i".into());
+            args.push(init_path.to_string_lossy().into_owned());
+            args.push("--strength".into());
+            args.push(format!("{strength:.2}"));
+            applied_flags.push(format!("--strength={strength:.2}"));
+        }
+        args.extend(rec.image_extra_args.clone());
+        args.extend([
+            "-o".into(),
+            out_path.to_string_lossy().into_owned(),
+            "-v".into(),
+        ]);
+
+        self.set_job_meta(
+            job.id,
+            ckpt_name,
+            applied_flags,
+            "Caricamento modello".to_string(),
+            5,
+        )
+        .await;
+
+        self.run_sd_cli_segment(
+            job.id,
+            &args,
+            &[],
+            7400,
+            None,
+            5,
+            96,
+            cancel_rx,
+            std::slice::from_ref(&out_path),
+        )
+        .await?;
+
+        if !out_path.is_file() {
+            return Err(JobExecError::Failed(format!(
+                "File di output atteso non trovato: {:?}",
+                out_path
+            )));
+        }
+
+        Ok((out_name.clone(), Some(out_name)))
+    }
+
+    async fn execute_video_job(
+        &self,
+        job: &JobRecord,
+        stem: &str,
+        rec: &crate::hardware::RecommendedFlags,
+        cancel_rx: &mut watch::Receiver<bool>,
+    ) -> Result<(String, Option<String>), JobExecError> {
+        let is_wan22 = job.video_engine.as_deref() == Some(VIDEO_ENGINE_WAN22_5B);
+        let t5 = self.cfg.models_dir.join("umt5-xxl-encoder-Q4_K_M.gguf");
+        let num_segments = job.num_segments.unwrap_or(1).max(1);
+        let seg_frames = job.video_frames.unwrap_or(33);
+        let fps = job.fps.unwrap_or(16);
+        let has_init = job.init_job_id.is_some() || job.init_upload_id.is_some();
+
+        let wan22_model = self.cfg.models_dir.join("Wan2.2-TI2V-5B-Q4_K_M.gguf");
+        let wan22_vae = self.cfg.models_dir.join("wan2.2_vae.safetensors");
+        let t2v_q8 = self.cfg.models_dir.join("Wan2.1-T2V-1.3B-Q8_0.gguf");
+        let t2v_q4 = self.cfg.models_dir.join("Wan2.1-T2V-1.3B-Q4_K_S.gguf");
+        let vace_q8 = self.cfg.models_dir.join("wan2.1-vace-1.3b-q8_0.gguf");
+        let wan21_vae = self.cfg.models_dir.join("wan_2.1_vae.safetensors");
+
+        let (vae_path, t2v_model, model_label, video_extra_args, need_mib) = if is_wan22 {
+            if !wan22_model.is_file() || !wan22_vae.is_file() || !t5.is_file() {
+                return Err(JobExecError::Failed(format!(
+                    "File Wan 2.2 TI2V 5B mancanti in {:?} (servono Wan2.2-TI2V-5B-Q4_K_M.gguf, wan2.2_vae.safetensors, umt5-xxl-encoder-Q4_K_M.gguf)",
+                    self.cfg.models_dir
+                )));
+            }
+            (
+                wan22_vae,
+                None,
+                "Wan2.2-TI2V-5B-Q4_K_M.gguf".to_string(),
+                build_wan22_extra_args(&rec.video_extra_args),
+                7400_u64,
+            )
+        } else {
+            if !t5.is_file() || !wan21_vae.is_file() {
+                return Err(JobExecError::Failed(format!(
+                    "File companion Wan 2.1 mancanti in {:?} (umt5-xxl-encoder-Q4_K_M.gguf / wan_2.1_vae.safetensors)",
+                    self.cfg.models_dir
+                )));
+            }
+            if (num_segments > 1 || has_init) && !vace_q8.is_file() {
+                return Err(JobExecError::Failed(format!(
+                    "Modello Wan 2.1 VACE 1.3B mancante in {:?} (serve wan2.1-vace-1.3b-q8_0.gguf per video >2s o Image-to-Video)",
+                    self.cfg.models_dir
+                )));
+            }
+            let t2v = if t2v_q8.is_file() {
+                Some((t2v_q8, "Wan2.1-T2V-1.3B-Q8_0.gguf".to_string()))
+            } else if t2v_q4.is_file() {
+                Some((t2v_q4, "Wan2.1-T2V-1.3B-Q4_K_S.gguf".to_string()))
+            } else {
+                None
+            };
+            let label = if has_init {
+                "wan2.1-vace-1.3b-q8_0.gguf".to_string()
+            } else if num_segments > 1 {
+                match &t2v {
+                    Some((_, name)) => format!("{name} + wan2.1-vace-1.3b-q8_0.gguf"),
+                    None => "wan2.1-vace-1.3b-q8_0.gguf".to_string(),
+                }
+            } else {
+                match &t2v {
+                    Some((_, name)) => name.clone(),
+                    None if vace_q8.is_file() => "wan2.1-vace-1.3b-q8_0.gguf".to_string(),
+                    None => {
+                        return Err(JobExecError::Failed(format!(
+                            "Nessun modello Wan 2.1 1.3B GGUF trovato in {:?}",
+                            self.cfg.models_dir
+                        )));
+                    }
+                }
+            };
+            (wan21_vae, t2v, label, rec.video_extra_args.clone(), 6400_u64)
+        };
+
+        let init_image_path = self
+            .resolve_init_source(
+                job.init_job_id,
+                job.init_upload_id,
+                "Immagine di riferimento",
+            )
+            .await?;
+
+        let mut applied_flags: Vec<String> = rec
+            .video_env
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        applied_flags.extend(video_extra_args.clone());
+
+        self.set_job_meta(
+            job.id,
+            model_label,
+            applied_flags,
+            if num_segments > 1 {
+                format!("Blocco 1/{num_segments} · Preparazione")
+            } else {
+                "Caricamento modello".to_string()
+            },
+            4,
+        )
+        .await;
+
+        let mut temp_files: Vec<PathBuf> = Vec::new();
+        let mut seg_avis: Vec<PathBuf> = Vec::new();
+        let mut current_ref_img = init_image_path;
+
+        for seg_idx in 0..num_segments {
+            if *cancel_rx.borrow() {
+                cleanup_paths(&temp_files).await;
+                return Err(JobExecError::Cancelled);
+            }
+
+            let seg_avi = self.cfg.output_dir.join(format!("{stem}_seg{seg_idx}.avi"));
+            temp_files.push(seg_avi.clone());
+
+            let seg_seed = job.seed + i64::from(seg_idx);
+            let args = if is_wan22 {
+                build_video_sd_args(
+                    &wan22_model,
+                    &t5,
+                    &vae_path,
+                    current_ref_img.as_deref(),
+                    job,
+                    seg_frames,
+                    fps,
+                    seg_seed,
+                    &video_extra_args,
+                    &seg_avi,
+                )
+            } else if let Some(init_img) = current_ref_img.as_deref() {
+                let seg_dgl = self.cfg.output_dir.join(format!("{stem}_seg{seg_idx}.dgl"));
+                let dgl_src = render_vace_i2v_dgl(
+                    &vace_q8,
+                    &t5,
+                    &vae_path,
+                    init_img,
+                    job,
+                    seg_frames,
+                    fps,
+                    seg_seed,
+                    &video_extra_args,
+                    &seg_avi,
+                );
+                tokio::fs::write(&seg_dgl, dgl_src).await.map_err(|e| {
+                    JobExecError::Failed(format!("Scrittura script DGL fallita: {e}"))
+                })?;
+                temp_files.push(seg_dgl.clone());
+                build_video_dgl_args(&seg_dgl, &video_extra_args)
+            } else {
+                let dit_path = match &t2v_model {
+                    Some((p, _)) => p.as_path(),
+                    None => vace_q8.as_path(),
+                };
+                build_video_sd_args(
+                    dit_path,
+                    &t5,
+                    &vae_path,
+                    None,
+                    job,
+                    seg_frames,
+                    fps,
+                    seg_seed,
+                    &video_extra_args,
+                    &seg_avi,
+                )
+            };
+
+            let pct_start = 4 + ((seg_idx * 90) / num_segments) as u8;
+            let pct_end = 4 + (((seg_idx + 1) * 90) / num_segments) as u8;
+            let prefix = (num_segments > 1).then(|| format!("Blocco {}/{num_segments}", seg_idx + 1));
+
+            let run_res = self
+                .run_sd_cli_segment(
+                    job.id,
+                    &args,
+                    &rec.video_env,
+                    need_mib,
+                    prefix.as_deref(),
+                    pct_start,
+                    pct_end,
+                    cancel_rx,
+                    &temp_files,
+                )
+                .await;
+
+            if let Err(e) = run_res {
+                cleanup_paths(&temp_files).await;
+                return Err(e);
+            }
+            if !seg_avi.is_file() {
+                cleanup_paths(&temp_files).await;
+                return Err(JobExecError::Failed(format!(
+                    "Segmento {seg_idx} non prodotto: {:?}",
+                    seg_avi
+                )));
+            }
+            seg_avis.push(seg_avi.clone());
+
+            if seg_idx + 1 < num_segments {
+                let last_png = self
+                    .cfg
+                    .output_dir
+                    .join(format!("{stem}_seg{seg_idx}_last.png"));
+                temp_files.push(last_png.clone());
+                if let Err(e) = extract_video_frame(
+                    &self.cfg.ffmpeg_bin,
+                    &seg_avi,
+                    seg_frames.saturating_sub(1),
+                    &last_png,
+                )
+                .await
+                {
+                    cleanup_paths(&temp_files).await;
+                    return Err(JobExecError::Failed(e));
+                }
+                current_ref_img = Some(last_png);
+            }
+        }
+
+        {
+            let mut st = self.state.lock().await;
+            if let Some(entry) = st.jobs.get_mut(&job.id) {
+                entry.progress_pct = 96;
+                entry.phase = if num_segments > 1 {
+                    format!("Unione {num_segments} blocchi e codifica MP4")
+                } else {
+                    "Codifica MP4 e miniatura".to_string()
+                };
+            }
+        }
+
+        let final_mp4_name = format!("{stem}.mp4");
+        let final_mp4_path = self.cfg.output_dir.join(&final_mp4_name);
+        if let Err(e) = stitch_video_segments(&self.cfg.ffmpeg_bin, &seg_avis, &final_mp4_path).await
+        {
+            cleanup_paths(&temp_files).await;
+            return Err(JobExecError::Failed(e));
+        }
+
+        let thumb_name = format!("{stem}_thumb.png");
+        let thumb_path = self.cfg.output_dir.join(&thumb_name);
+        let total_frames = seg_frames + (num_segments - 1) * seg_frames.saturating_sub(1);
+        let mid_frame = (total_frames / 2).saturating_sub(1);
+        if let Err(e) =
+            extract_video_frame(&self.cfg.ffmpeg_bin, &final_mp4_path, mid_frame, &thumb_path).await
+        {
+            cleanup_paths(&temp_files).await;
+            return Err(JobExecError::Failed(e));
+        }
+
+        cleanup_paths(&temp_files).await;
+        Ok((final_mp4_name, Some(thumb_name)))
+    }
+
+    async fn set_job_meta(
+        &self,
+        id: Uuid,
+        model_used: String,
+        applied_flags: Vec<String>,
+        phase: String,
+        progress_pct: u8,
+    ) {
+        let mut st = self.state.lock().await;
+        if let Some(entry) = st.jobs.get_mut(&id) {
+            entry.model_used = model_used;
+            entry.applied_flags = applied_flags;
+            entry.phase = phase;
+            entry.progress_pct = progress_pct;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_sd_cli_segment(
+        &self,
+        job_id: Uuid,
+        sd_args: &[String],
+        envs: &[(String, String)],
+        need_mib: u64,
+        phase_prefix: Option<&str>,
+        pct_start: u8,
+        pct_end: u8,
+        cancel_rx: &mut watch::Receiver<bool>,
+        temp_files: &[PathBuf],
+    ) -> Result<(), JobExecError> {
+        let has_broker = self.cfg.gpu_broker.as_deref().is_some_and(|p| p.is_file());
+        let (bin, args) = build_broker_command(
+            self.cfg.gpu_broker.as_deref(),
+            &self.cfg.sd_cli,
+            sd_args,
+            need_mib,
+        );
+
+        const MAX_BUSY_RETRIES: usize = 6;
+        let span = pct_end.saturating_sub(pct_start) as u16;
+
+        for attempt in 0..=MAX_BUSY_RETRIES {
+            let mut cmd = Command::new(&bin);
+            cmd.args(&args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+            for (k, v) in envs {
+                cmd.env(k, v);
+            }
+
+            let mut child = cmd
+                .spawn()
+                .map_err(|e| JobExecError::Failed(format!("Avvio {:?} fallito: {e}", bin)))?;
+
+            let stdout = child.stdout.take();
+            let stderr = child.stderr.take();
+            let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+            if let Some(out) = stdout {
+                let tx_out = tx.clone();
+                tokio::spawn(async move {
+                    stream_pipe(out, tx_out).await;
+                });
+            }
+            if let Some(err) = stderr {
+                let tx_err = tx.clone();
+                tokio::spawn(async move {
+                    stream_pipe(err, tx_err).await;
+                });
+            }
+            drop(tx);
+
+            let mut stage = ProgressStage::Loading;
+            let mut recent_lines: VecDeque<String> = VecDeque::with_capacity(20);
+
+            let wait_result = loop {
+                tokio::select! {
+                    _ = cancel_rx.changed() => {
+                        if *cancel_rx.borrow() {
+                            terminate_child_gracefully(&mut child).await;
+                            cleanup_paths(temp_files).await;
+                            return Err(JobExecError::Cancelled);
+                        }
+                    }
+                    maybe_line = rx.recv() => {
+                        if let Some(line) = maybe_line {
+                            if recent_lines.len() >= 20 {
+                                recent_lines.pop_front();
+                            }
+                            recent_lines.push_back(line.clone());
+                            let (new_stage, local_pct, phase) = parse_sd_cli_progress(&line, stage.clone());
+                            stage = new_stage;
+                            let mut st = self.state.lock().await;
+                            if let Some(entry) = st.jobs.get_mut(&job_id) {
+                                if let Some(lp) = local_pct {
+                                    let mapped = pct_start.saturating_add(((u16::from(lp) * span) / 100) as u8);
+                                    if mapped > entry.progress_pct {
+                                        entry.progress_pct = mapped;
+                                    }
+                                }
+                                if let Some(ph) = phase {
+                                    entry.phase = match phase_prefix {
+                                        Some(pref) => format!("{pref} · {ph}"),
+                                        None => ph,
+                                    };
+                                }
+                                entry.last_log = line;
+                            }
+                        } else {
+                            break child.wait().await;
+                        }
+                    }
+                }
+            };
+
+            let status = wait_result
+                .map_err(|e| JobExecError::Failed(format!("Errore attesa processo: {e}")))?;
+
+            if status.success() {
+                return Ok(());
+            }
+
+            if has_broker && status.code() == Some(3) && attempt < MAX_BUSY_RETRIES {
+                let next_try = attempt + 1;
+                {
+                    let mut st = self.state.lock().await;
+                    if let Some(entry) = st.jobs.get_mut(&job_id) {
+                        let msg = format!("GPU occupata · nuovo tentativo ({next_try}/{MAX_BUSY_RETRIES})");
+                        entry.phase = match phase_prefix {
+                            Some(pref) => format!("{pref} · {msg}"),
+                            None => msg,
+                        };
+                    }
+                }
+                tokio::select! {
+                    _ = cancel_rx.changed() => {
+                        if *cancel_rx.borrow() {
+                            cleanup_paths(temp_files).await;
+                            return Err(JobExecError::Cancelled);
+                        }
+                    }
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {}
+                }
+                continue;
+            }
+
+            let tail = recent_lines.into_iter().collect::<Vec<_>>().join(" | ");
+            return Err(JobExecError::Failed(format!(
+                "sd-cli terminato con codice {:?}: {tail}",
+                status.code()
+            )));
+        }
+
+        unreachable!("busy retry loop always returns")
+    }
+
+    async fn persist_history(&self) {
+        let records: Vec<JobRecord> = {
+            let st = self.state.lock().await;
+            st.order
+                .iter()
+                .filter_map(|id| st.jobs.get(id).cloned())
+                .collect()
+        };
+        let path = self.cfg.output_dir.join("history.json");
+        let tmp = self.cfg.output_dir.join("history.json.tmp");
+        if let Ok(json) = serde_json::to_string_pretty(&records) {
+            if tokio::fs::write(&tmp, json).await.is_ok() {
+                let _ = tokio::fs::rename(&tmp, &path).await;
+            }
+        }
+    }
+}
+
+/// Adapts hardware video flags from Wan 2.1 (`flow-shift 8.0`, `--rng cpu`) to Wan 2.2 TI2V 5B.
+pub fn build_wan22_extra_args(base: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(base.len() + 6);
+    let mut i = 0;
+    let mut has_vae_tiling = false;
+    while i < base.len() {
+        let arg = &base[i];
+        if arg == "--flow-shift" || arg == "--rng" || arg == "--vae-tile-size" {
+            i += 2;
+            continue;
+        }
+        if arg == "--temporal-tiling" {
+            i += 1;
+            continue;
+        }
+        if arg == "--vae-tiling" {
+            has_vae_tiling = true;
+        }
+        out.push(arg.clone());
+        i += 1;
+    }
+    if !has_vae_tiling {
+        out.push("--vae-tiling".into());
+    }
+    out.extend([
+        "--flow-shift".into(),
+        "3.0".into(),
+        "--temporal-tiling".into(),
+        "--vae-tile-size".into(),
+        "256x256".into(),
+    ]);
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_video_sd_args(
+    dit_path: &Path,
+    t5_path: &Path,
+    vae_path: &Path,
+    init_image: Option<&Path>,
+    job: &JobRecord,
+    frames: u32,
+    fps: u32,
+    seed: i64,
+    extra_args: &[String],
+    out_avi: &Path,
+) -> Vec<String> {
+    let mut a = vec![
+        "-M".into(),
+        "vid_gen".into(),
+        "--diffusion-model".into(),
+        dit_path.to_string_lossy().into_owned(),
+        "--t5xxl".into(),
+        t5_path.to_string_lossy().into_owned(),
+        "--vae".into(),
+        vae_path.to_string_lossy().into_owned(),
+    ];
+    if let Some(img) = init_image {
+        a.push("-i".into());
+        a.push(img.to_string_lossy().into_owned());
+    }
+    a.extend([
+        "-W".into(),
+        job.width.to_string(),
+        "-H".into(),
+        job.height.to_string(),
+        "--video-frames".into(),
+        frames.to_string(),
+        "--fps".into(),
+        fps.to_string(),
+        "--steps".into(),
+        job.steps.to_string(),
+        "--cfg-scale".into(),
+        format!("{:.2}", job.cfg_scale),
+        "--sampling-method".into(),
+        "euler".into(),
+        "--seed".into(),
+        seed.to_string(),
+        "-p".into(),
+        job.styled_prompt.clone(),
+    ]);
+    let neg = if job.styled_negative.is_empty() {
+        "blurry, low quality, static, distorted, artifacts".to_string()
+    } else {
+        job.styled_negative.clone()
+    };
+    a.push("-n".into());
+    a.push(neg);
+    a.extend(extra_args.iter().cloned());
+    a.extend([
+        "-o".into(),
+        out_avi.to_string_lossy().into_owned(),
+        "-v".into(),
+    ]);
+    a
+}
+
+fn flag_value<'a>(extra_args: &'a [String], flag: &str) -> Option<&'a str> {
+    extra_args
+        .windows(2)
+        .find(|w| w[0] == flag)
+        .map(|w| w[1].as_str())
+}
+
+fn dgl_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' | '\r' | '\t' => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn build_video_dgl_args(dgl_script: &Path, extra_args: &[String]) -> Vec<String> {
+    let mut a = vec!["-M".into(), "dgl".into()];
+    if extra_args.iter().any(|x| x == "--offload-to-cpu") {
+        a.push("--offload-to-cpu".into());
+        a.push("--max-ram".into());
+        a.push("8".into());
+    }
+    a.push("--script".into());
+    a.push(dgl_script.to_string_lossy().into_owned());
+    a
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_vace_i2v_dgl(
+    dit_path: &Path,
+    t5_path: &Path,
+    vae_path: &Path,
+    init_img: &Path,
+    job: &JobRecord,
+    frames: u32,
+    fps: u32,
+    seed: i64,
+    extra_args: &[String],
+    out_avi: &Path,
+) -> String {
+    let flash = match flag_value(extra_args, "--flash-attn") {
+        Some("off") => "off",
+        Some("on") => "on",
+        _ => "auto",
+    };
+    let conv = match flag_value(extra_args, "--conv-direct") {
+        Some("off") => "off",
+        Some("on") => "on",
+        _ => "auto",
+    };
+    let te_backend = if flag_value(extra_args, "--params-backend")
+        .is_some_and(|v| v.contains("disk"))
+    {
+        "disk"
+    } else {
+        "cpu"
+    };
+    let rng = match flag_value(extra_args, "--rng") {
+        Some("cpu") => "cpu",
+        _ => "cuda",
+    };
+    let flow_shift = flag_value(extra_args, "--flow-shift")
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(8.0);
+    let tiling = if extra_args.iter().any(|x| x == "--vae-tiling") {
+        "true"
+    } else {
+        "false"
+    };
+    let neg_raw = if job.styled_negative.is_empty() {
+        "blurry, low quality, static, distorted, artifacts"
+    } else {
+        &job.styled_negative
+    };
+
+    let dit_q = dgl_quote(&dit_path.to_string_lossy());
+    let t5_q = dgl_quote(&t5_path.to_string_lossy());
+    let vae_q = dgl_quote(&vae_path.to_string_lossy());
+    let init_q = dgl_quote(&init_img.to_string_lossy());
+    let pos_q = dgl_quote(&job.styled_prompt);
+    let neg_q = dgl_quote(neg_raw);
+    let out_q = dgl_quote(&out_avi.to_string_lossy());
+
+    format!(
+        r#"fn fit_canvas(input, width, height, mode) {{
+    shape = tensor::shape(input)
+    crop_width = math::min(shape[1], math::floor(shape[2] * width / height))
+    crop_height = math::min(shape[2], math::floor(shape[1] * height / width))
+    start = [math::floor((shape[1] - crop_width) / 2), math::floor((shape[2] - crop_height) / 2)]
+    cropped = tensor::crop(input, axes = [1, 2], start = start, size = [crop_width, crop_height])
+    return tensor::interpolate(cropped, size = [width, height], axes = [1, 2], mode = mode)
+}}
+
+fn main() {{
+    model = load_dit({dit_q}, family = "wan2", flash_attn_mode = "{flash}", conv_direct_mode = "{conv}")
+    text = load_text_encoder({t5_q}, family = "wan2", params_backend = "{te_backend}", flash_attn_mode = "{flash}", conv_direct_mode = "{conv}")
+    vae = load_vae({vae_q}, family = "wan2", flash_attn_mode = "{flash}", conv_direct_mode = "{conv}")
+    encode_rng = make_rng("{rng}", seed = {seed})
+    first_img = image::load({init_q})
+    first_frame_pixels = tensor::unsqueeze(image::to_f32(fit_canvas(first_img, {w}, {h}, mode = "nearest"), channels = 3), axis = 2)
+    control_blank = tensor::full([{w}, {h}, {frames}, 3, 1], 0.5)
+    inactive_pixels = tensor::replace_slice(control_blank, first_frame_pixels, axis = 2, start = 0)
+    tile_cfg = tiling(enabled = {tiling})
+    inactive = vae_to_dit_latents(vae, vae_encode(vae, inactive_pixels, rng = encode_rng, tiling = tile_cfg))
+    reactive = vae_to_dit_latents(vae, vae_encode(vae, control_blank, rng = encode_rng, tiling = tile_cfg))
+    vace_shape = tensor::shape(inactive)
+    vace_channels = math::floor({w} / vace_shape[0]) * math::floor({h} / vace_shape[1])
+    mask_keep = tensor::zeros([vace_shape[0], vace_shape[1], 1, vace_channels, 1])
+    mask_gen = tensor::full([vace_shape[0], vace_shape[1], vace_shape[2] - 1, vace_channels, 1], 1)
+    vace_mask = tensor::concat([mask_keep, mask_gen], axis = 2)
+    vace_context = tensor::concat([inactive, reactive, vace_mask], axis = 3)
+    base = tensor::zeros(latent_shape(vae, width = {w}, height = {h}, frames = {frames}))
+    positive_text = encode_prompt(text, {pos_q}, width = {w}, height = {h})
+    negative_text = encode_prompt(text, {neg_q}, width = {w}, height = {h})
+    pos = predictor(model, positive_text, vace_context = vace_context, vace_strength = 1.0)
+    neg = predictor(model, negative_text, vace_context = vace_context, vace_strength = 1.0)
+    guided = cfg(pos, neg, scale = {cfg:.2})
+    sigmas = make_sigmas(guided, latent = base, steps = {steps}, scheduler = "discrete", flow_shift = {flow_shift:.2})
+    start = add_noise(guided, base, tensor::randn_like(base, rng = encode_rng), sigma = sigmas[0])
+    latent = sample(start, sigmas, predict = guided, method = "euler", rng = encode_rng)
+    output_frames = vae_decode(vae, dit_to_vae_latents(vae, latent), tiling = tile_cfg)
+    video::save({out_q}, video = {{frames = output_frames, fps_num = {fps}, fps_den = 1}})
+    return {{video = {{frames = output_frames, fps_num = {fps}, fps_den = 1}}}}
+}}
+"#,
+        w = job.width,
+        h = job.height,
+        steps = job.steps,
+        cfg = job.cfg_scale,
+    )
+}
+
+async fn extract_video_frame(
+    ffmpeg_bin: &str,
+    video_path: &Path,
+    frame_idx: u32,
+    out_png: &Path,
+) -> Result<(), String> {
+    let select_expr = format!("select=eq(n\\,{frame_idx})");
+    let out = Command::new(ffmpeg_bin)
+        .args([
+            "-y",
+            "-i",
+            &video_path.to_string_lossy(),
+            "-vf",
+            &select_expr,
+            "-vframes",
+            "1",
+            &out_png.to_string_lossy(),
+        ])
+        .output()
+        .await
+        .map_err(|e| format!("Avvio ffmpeg estrazione frame fallito: {e}"))?;
+
+    if !out.status.success() || !out_png.is_file() {
+        return Err(format!(
+            "Estrazione frame {frame_idx} fallita: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    Ok(())
+}
+
+async fn stitch_video_segments(
+    ffmpeg_bin: &str,
+    seg_avis: &[PathBuf],
+    mp4_path: &Path,
+) -> Result<(), String> {
+    let mut args: Vec<String> = vec!["-y".into()];
+    if seg_avis.len() == 1 {
+        args.extend(["-i".into(), seg_avis[0].to_string_lossy().into_owned()]);
+    } else {
+        for seg in seg_avis {
+            args.extend(["-i".into(), seg.to_string_lossy().into_owned()]);
+        }
+        let mut filters = String::new();
+        let mut concat_inputs = String::new();
+        for idx in 0..seg_avis.len() {
+            if idx == 0 {
+                filters.push_str("[0:v]setpts=PTS-STARTPTS[v0];");
+            } else {
+                filters.push_str(&format!(
+                    "[{idx}:v]trim=start_frame=1,setpts=PTS-STARTPTS[v{idx}];"
+                ));
+            }
+            concat_inputs.push_str(&format!("[v{idx}]"));
+        }
+        filters.push_str(&format!(
+            "{concat_inputs}concat=n={}:v=1:a=0[outv]",
+            seg_avis.len()
+        ));
+        args.extend([
+            "-filter_complex".into(),
+            filters,
+            "-map".into(),
+            "[outv]".into(),
+        ]);
+    }
+
+    args.extend([
+        "-c:v".into(),
+        "libx264".into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-crf".into(),
+        "18".into(),
+        "-movflags".into(),
+        "+faststart".into(),
+        mp4_path.to_string_lossy().into_owned(),
+    ]);
+
+    let out = Command::new(ffmpeg_bin)
+        .args(&args)
+        .output()
+        .await
+        .map_err(|e| format!("Avvio ffmpeg MP4 fallito: {e}"))?;
+
+    if !out.status.success() || !mp4_path.is_file() {
+        return Err(format!(
+            "Conversione/cucitura MP4 fallita: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    Ok(())
+}
+
+async fn cleanup_paths(paths: &[PathBuf]) {
+    for p in paths {
+        let _ = tokio::fs::remove_file(p).await;
+    }
+}
+
+enum JobExecError {
+    Cancelled,
+    Failed(String),
+}
+
+async fn stream_pipe<R: AsyncRead + Unpin>(mut reader: R, tx: mpsc::UnboundedSender<String>) {
+    let mut buf = [0u8; 2048];
+    let mut acc = Vec::new();
+    while let Ok(n) = reader.read(&mut buf).await {
+        if n == 0 {
+            break;
+        }
+        for &b in &buf[..n] {
+            if b == b'\n' || b == b'\r' {
+                if !acc.is_empty() {
+                    let s = strip_ansi(&String::from_utf8_lossy(&acc));
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() {
+                        let _ = tx.send(trimmed.to_string());
+                    }
+                    acc.clear();
+                }
+            } else if acc.len() < 4096 {
+                acc.push(b);
+            }
+        }
+    }
+    if !acc.is_empty() {
+        let s = strip_ansi(&String::from_utf8_lossy(&acc));
+        let trimmed = s.trim();
+        if !trimmed.is_empty() {
+            let _ = tx.send(trimmed.to_string());
+        }
+    }
+}
+
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for nc in chars.by_ref() {
+                    if nc.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn parse_sd_cli_progress(
+    line: &str,
+    stage: ProgressStage,
+) -> (ProgressStage, Option<u8>, Option<String>) {
+    if line.contains("computing condition graph") || line.contains("conditioning cache") {
+        return (
+            ProgressStage::Conditioning,
+            Some(16),
+            Some("Encoding prompt".to_string()),
+        );
+    }
+    if line.contains("sampling started:") {
+        return (
+            ProgressStage::Sampling,
+            Some(20),
+            Some("Sampling in corso...".to_string()),
+        );
+    }
+    if line.contains("sampling completed") {
+        return (
+            ProgressStage::VaeDecode,
+            Some(85),
+            Some("Preparazione VAE decode".to_string()),
+        );
+    }
+    if line.contains("VAE decode") || line.contains("processing ") && line.contains("tiles") {
+        return (
+            ProgressStage::VaeDecode,
+            Some(87),
+            Some("Decodifica VAE".to_string()),
+        );
+    }
+    if line.contains("computing vae decode graph completed") {
+        return (
+            ProgressStage::VaeDecode,
+            Some(95),
+            Some("Salvataggio output".to_string()),
+        );
+    }
+    if line.contains("save result") {
+        return (
+            ProgressStage::VaeDecode,
+            Some(96),
+            Some("Scrittura file".to_string()),
+        );
+    }
+
+    if let Some((cur, total)) = extract_progress_fraction(line) {
+        if let Some(sampling_ratio) = (cur * 64).checked_div(total) {
+            let eta = extract_eta(line);
+            match stage {
+                ProgressStage::Sampling => {
+                    let pct = 20 + sampling_ratio.min(64) as u8;
+                    let phase = match eta {
+                        Some(e) => format!("Sampling step {cur}/{total} (ETA {e})"),
+                        None => format!("Sampling step {cur}/{total}"),
+                    };
+                    return (stage, Some(pct), Some(phase));
+                }
+                ProgressStage::VaeDecode => {
+                    let pct = 86 + ((cur * 9).checked_div(total).unwrap_or(0)).min(9) as u8;
+                    return (
+                        stage,
+                        Some(pct),
+                        Some(format!("Decodifica VAE {cur}/{total}")),
+                    );
+                }
+                ProgressStage::Loading | ProgressStage::Conditioning => {
+                    let pct = 6 + ((cur * 9).checked_div(total).unwrap_or(0)).min(9) as u8;
+                    return (
+                        ProgressStage::Loading,
+                        Some(pct),
+                        Some(format!("Caricamento tensori {cur}/{total}")),
+                    );
+                }
+            }
+        }
+    }
+
+    (stage, None, None)
+}
+
+fn extract_progress_fraction(line: &str) -> Option<(u64, u64)> {
+    if !line.contains('|') {
+        return None;
+    }
+    let after_bar = line.rsplit('|').next()?;
+    let token = after_bar.split_whitespace().next()?;
+    let (a, b) = token.split_once('/')?;
+    let cur = a.parse::<u64>().ok()?;
+    let total = b.parse::<u64>().ok()?;
+    Some((cur, total))
+}
+
+fn extract_eta(line: &str) -> Option<&str> {
+    let idx = line.find("ETA ")?;
+    let rest = &line[idx + 4..];
+    rest.split_whitespace().next()
+}
+
+/// Sends SIGTERM and waits up to 5 seconds before escalating to SIGKILL so `gpu-broker`
+/// can clean up `sd-cli` and restore any resident service cleanly on cancel.
+async fn terminate_child_gracefully(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        let _ = Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .status()
+            .await;
+        if tokio::time::timeout(std::time::Duration::from_secs(5), child.wait())
+            .await
+            .is_ok()
+        {
+            return;
+        }
+    }
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+}
+
+/// Verifies there is enough free VRAM on the GPU before spawning `sd-cli` (used when no gpu-broker is configured).
+pub fn check_vram_headroom(vram_total_mib: u64, vram_free_mib: u64) -> Result<(), String> {
+    if vram_total_mib > 0 && vram_free_mib < 4000 {
+        return Err(format!(
+            "GPU occupata da un altro processo (VRAM libera: {} MiB su {} MiB). Attendi che il servizio attivo liberi la GPU e riprova.",
+            vram_free_mib, vram_total_mib
+        ));
+    }
+    Ok(())
+}
+
+pub fn detect_image_ext(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some(("png", "image/png"))
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some(("jpg", "image/jpeg"))
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some(("webp", "image/webp"))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_img_req(w: u32, h: u32, cfg: f32) -> JobRequest {
+        JobRequest {
+            mode: JobMode::Image,
+            prompt: "a portrait".into(),
+            negative_prompt: "".into(),
+            style_id: "photoreal".into(),
+            width: Some(w),
+            height: Some(h),
+            steps: Some(6),
+            cfg_scale: Some(cfg),
+            seed: Some(42),
+            video_frames: None,
+            fps: None,
+            duration_secs: None,
+            init_job_id: None,
+            checkpoint: None,
+            loras: Vec::new(),
+            init_upload_id: None,
+            strength: None,
+            video_engine: None,
+        }
+    }
+
+    #[test]
+    fn computes_multi_segment_video_plans() {
+        assert_eq!(compute_video_plan(Some(2), None).unwrap(), (1, 33, 33));
+        assert_eq!(compute_video_plan(Some(2), Some(25)).unwrap(), (1, 25, 25));
+        assert_eq!(compute_video_plan(Some(6), None).unwrap(), (3, 33, 97));
+        assert_eq!(compute_video_plan(Some(10), None).unwrap(), (5, 33, 161));
+        assert_eq!(compute_video_plan(Some(20), None).unwrap(), (10, 33, 321));
+        assert_eq!(compute_video_plan(None, None).unwrap(), (3, 33, 97));
+        assert_eq!(compute_video_plan(None, Some(17)).unwrap(), (1, 17, 17));
+        assert!(compute_video_plan(Some(1), None).is_err());
+        assert!(compute_video_plan(Some(25), None).is_err());
+    }
+
+    #[test]
+    fn wraps_command_with_gpu_broker_only_when_present() {
+        let sd = Path::new("/usr/local/bin/sd-cli");
+        let args = vec!["-p".into(), "cat".into()];
+
+        let (bin, wrapped) = build_broker_command(Some(Path::new("/nonexistent/gpu")), sd, &args, 6000);
+        assert_eq!(bin, sd);
+        assert_eq!(wrapped, args);
+
+        let existing = std::env::current_exe().unwrap();
+        let (bin, wrapped) = build_broker_command(Some(&existing), sd, &args, 6000);
+        assert_eq!(bin, existing);
+        assert_eq!(
+            wrapped,
+            vec![
+                "run",
+                "--name",
+                "fooocus-studio",
+                "--need",
+                "6000",
+                "--ttl",
+                "1800",
+                "--",
+                "/usr/local/bin/sd-cli",
+                "-p",
+                "cat"
+            ]
+        );
+    }
+
+    #[test]
+    fn validates_image_and_video_bounds() {
+        let ok_img = validate_request(JobRequest {
+            style_id: "italian_coast".into(),
+            cfg_scale: Some(1.0),
+            steps: Some(4),
+            ..sample_img_req(1024, 1024, 1.0)
+        });
+        assert!(ok_img.is_ok());
+
+        let portrait_ok = validate_request(sample_img_req(832, 1216, 2.0)).unwrap();
+        assert_eq!(portrait_ok.width, 832);
+        assert_eq!(portrait_ok.height, 1216);
+        assert!(portrait_ok.styled_negative.contains("extra limbs"));
+
+        let turbo_cfg1 = validate_request(sample_img_req(512, 512, 1.0)).unwrap();
+        assert!(!turbo_cfg1.styled_negative.contains("extra limbs"));
+
+        let bad_empty = validate_request(JobRequest {
+            prompt: "   ".into(),
+            ..sample_img_req(832, 1216, 2.0)
+        });
+        assert!(bad_empty.is_err());
+
+        for (w, h) in [(512, 320), (640, 384), (832, 480)] {
+            let ok_vid = validate_request(JobRequest {
+                mode: JobMode::Video,
+                prompt: "an orange cat".into(),
+                negative_prompt: "".into(),
+                style_id: "cinematic".into(),
+                width: Some(w),
+                height: Some(h),
+                steps: Some(15),
+                cfg_scale: Some(6.0),
+                seed: Some(-1),
+                video_frames: None,
+                fps: Some(16),
+                duration_secs: Some(6),
+                init_job_id: None,
+                checkpoint: None,
+                loras: Vec::new(),
+                init_upload_id: None,
+                strength: None,
+                video_engine: None,
+            });
+            let v = ok_vid.unwrap_or_else(|e| panic!("failed for {w}x{h}: {e}"));
+            assert_eq!(v.num_segments, Some(3));
+        }
+
+        let ok_wan22 = validate_request(JobRequest {
+            mode: JobMode::Video,
+            prompt: "a ginger cat walking".into(),
+            negative_prompt: "".into(),
+            style_id: "cinematic".into(),
+            width: Some(480),
+            height: Some(832),
+            steps: None,
+            cfg_scale: None,
+            seed: Some(42),
+            video_frames: None,
+            fps: None,
+            duration_secs: Some(2),
+            init_job_id: None,
+            checkpoint: None,
+            loras: Vec::new(),
+            init_upload_id: None,
+            strength: None,
+            video_engine: Some(VIDEO_ENGINE_WAN22_5B.into()),
+        })
+        .unwrap();
+        assert_eq!(ok_wan22.video_engine.as_deref(), Some(VIDEO_ENGINE_WAN22_5B));
+        assert_eq!(ok_wan22.steps, 20);
+        assert_eq!(ok_wan22.width, 480);
+        assert_eq!(ok_wan22.height, 832);
+
+        let too_small_wan22 = validate_request(JobRequest {
+            mode: JobMode::Video,
+            prompt: "a ginger cat".into(),
+            negative_prompt: "".into(),
+            style_id: "none".into(),
+            width: Some(512),
+            height: Some(320),
+            steps: Some(20),
+            cfg_scale: Some(6.0),
+            seed: Some(42),
+            video_frames: Some(33),
+            fps: Some(16),
+            duration_secs: Some(2),
+            init_job_id: None,
+            checkpoint: None,
+            loras: Vec::new(),
+            init_upload_id: None,
+            strength: None,
+            video_engine: Some(VIDEO_ENGINE_WAN22_5B.into()),
+        });
+        assert!(too_small_wan22.is_err());
+
+        let bad_frames = validate_request(JobRequest {
+            mode: JobMode::Video,
+            prompt: "an orange cat".into(),
+            negative_prompt: "".into(),
+            style_id: "none".into(),
+            width: Some(640),
+            height: Some(384),
+            steps: Some(20),
+            cfg_scale: Some(6.0),
+            seed: Some(42),
+            video_frames: Some(20),
+            fps: Some(16),
+            duration_secs: Some(2),
+            init_job_id: None,
+            checkpoint: None,
+            loras: Vec::new(),
+            init_upload_id: None,
+            strength: None,
+            video_engine: Some("unknown_engine".into()),
+        });
+        assert!(bad_frames.is_err());
+    }
+
+    #[test]
+    fn validates_loras_checkpoints_and_uploads() {
+        let ok = validate_request(JobRequest {
+            checkpoint: Some("RealVisXL_V5.0_Lightning_fp16.safetensors".into()),
+            loras: vec![
+                LoraSelection {
+                    name: "add-detail-xl".into(),
+                    weight: 0.6,
+                },
+                LoraSelection {
+                    name: "sd_xl_offset_example-lora_1.0.safetensors".into(),
+                    weight: 0.3,
+                },
+            ],
+            strength: Some(0.65),
+            ..sample_img_req(832, 1216, 2.0)
+        })
+        .unwrap();
+        assert_eq!(ok.loras[0].name, "add-detail-xl.safetensors");
+        assert_eq!(ok.loras[1].name, "sd_xl_offset_example-lora_1.0.safetensors");
+
+        assert!(validate_request(JobRequest {
+            checkpoint: Some("../evil.safetensors".into()),
+            ..sample_img_req(832, 1216, 2.0)
+        })
+        .is_err());
+
+        assert!(validate_request(JobRequest {
+            loras: vec![LoraSelection {
+                name: "bad<lora:1>".into(),
+                weight: 0.5,
+            }],
+            ..sample_img_req(832, 1216, 2.0)
+        })
+        .is_err());
+
+        assert!(validate_request(JobRequest {
+            init_job_id: Some(Uuid::new_v4()),
+            init_upload_id: Some(Uuid::new_v4()),
+            ..sample_img_req(832, 1216, 2.0)
+        })
+        .is_err());
+
+        assert_eq!(detect_image_ext(b"\x89PNG\r\n\x1a\nxxxx"), Some(("png", "image/png")));
+        assert_eq!(detect_image_ext(&[0xFF, 0xD8, 0xFF, 0xE0]), Some(("jpg", "image/jpeg")));
+        assert_eq!(detect_image_ext(b"RIFF\x00\x00\x00\x00WEBP"), Some(("webp", "image/webp")));
+        assert_eq!(detect_image_ext(b"<!DOCTYPE html>"), None);
+    }
+
+    #[test]
+    fn parses_sd_cli_progress_lines() {
+        let (st, pct, ph) = parse_sd_cli_progress(
+            "[I] sampling started: method=euler, steps=20 --- sampling.cpp:60",
+            ProgressStage::Conditioning,
+        );
+        assert_eq!(st, ProgressStage::Sampling);
+        assert_eq!(pct, Some(20));
+        assert!(ph.unwrap().contains("Sampling"));
+
+        let (st, pct, ph) = parse_sd_cli_progress(
+            "|=========================>                        | 10/20 -   6.69s/it - ETA 01:09",
+            st,
+        );
+        assert_eq!(st, ProgressStage::Sampling);
+        assert_eq!(pct, Some(52));
+        assert_eq!(ph.as_deref(), Some("Sampling step 10/20 (ETA 01:09)"));
+
+        let (st, pct, _) = parse_sd_cli_progress(
+            "[V] processing 8 tiles --- tiling.cpp:179",
+            st,
+        );
+        assert_eq!(st, ProgressStage::VaeDecode);
+        assert_eq!(pct, Some(87));
+
+        let (_, pct, ph) = parse_sd_cli_progress(
+            "|=========================>                        |  4/8 -   4.64s/it - ETA 00:18",
+            st,
+        );
+        assert_eq!(pct, Some(90));
+        assert_eq!(ph.as_deref(), Some("Decodifica VAE 4/8"));
+    }
+
+    #[test]
+    fn rejects_invalid_uuid_strings() {
+        assert!(Uuid::parse_str("../../etc/passwd").is_err());
+        assert!(Uuid::parse_str("not-a-uuid").is_err());
+        assert!(Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").is_ok());
+    }
+
+    #[test]
+    fn checks_vram_headroom() {
+        assert!(check_vram_headroom(8192, 6500).is_ok());
+        assert!(check_vram_headroom(0, 0).is_ok());
+        assert!(check_vram_headroom(8192, 3500).is_err());
+        let err = check_vram_headroom(8192, 122).unwrap_err();
+        assert!(err.contains("GPU occupata da un altro processo"));
+        assert!(err.contains("122 MiB su 8192 MiB"));
+    }
+
+    #[test]
+    fn renders_valid_vace_i2v_dgl_script() {
+        let job = JobRecord {
+            id: Uuid::new_v4(),
+            mode: JobMode::Video,
+            status: JobStatus::Queued,
+            prompt: "harbor \"boats\"\nline2".into(),
+            negative_prompt: "".into(),
+            styled_prompt: "harbor \"boats\" line2".into(),
+            styled_negative: "blurry".into(),
+            style_id: "italian_coast".into(),
+            width: 512,
+            height: 320,
+            steps: 15,
+            cfg_scale: 6.0,
+            seed: 42,
+            video_frames: Some(33),
+            fps: Some(16),
+            duration_secs: Some(6),
+            num_segments: Some(3),
+            init_job_id: Some(Uuid::new_v4()),
+            checkpoint: None,
+            loras: Vec::new(),
+            init_upload_id: None,
+            strength: None,
+            video_engine: Some(VIDEO_ENGINE_WAN21.into()),
+            model_used: "pending".into(),
+            applied_flags: vec![],
+            progress_pct: 0,
+            phase: "In coda".into(),
+            last_log: String::new(),
+            error: None,
+            output_file: None,
+            thumb_file: None,
+            created_at: Utc::now(),
+            started_at: None,
+            finished_at: None,
+            elapsed_secs: None,
+        };
+        let extra = vec![
+            "--offload-to-cpu".into(),
+            "--params-backend".into(),
+            "te=disk".into(),
+            "--vae-tiling".into(),
+            "--flash-attn".into(),
+            "off".into(),
+            "--conv-direct".into(),
+            "off".into(),
+            "--flow-shift".into(),
+            "8.0".into(),
+            "--rng".into(),
+            "cpu".into(),
+        ];
+        let dgl = render_vace_i2v_dgl(
+            Path::new("/m/vace.gguf"),
+            Path::new("/m/t5.gguf"),
+            Path::new("/m/vae.safetensors"),
+            Path::new("/o/init.png"),
+            &job,
+            33,
+            16,
+            42,
+            &extra,
+            Path::new("/o/seg0.avi"),
+        );
+        assert!(dgl.contains("family = \"wan2\""));
+        assert!(dgl.contains("params_backend = \"disk\""));
+        assert!(dgl.contains("inactive_pixels = tensor::replace_slice(control_blank, first_frame_pixels, axis = 2, start = 0)"));
+        assert!(dgl.contains("mask_keep = tensor::zeros([vace_shape[0], vace_shape[1], 1, vace_channels, 1])"));
+        assert!(dgl.contains("vace_context = tensor::concat([inactive, reactive, vace_mask], axis = 3)"));
+        assert!(dgl.contains("harbor \\\"boats\\\" line2"));
+        assert!(dgl.contains("flow_shift = 8.00"));
+
+        let args = build_video_dgl_args(Path::new("/o/seg0.dgl"), &extra);
+        assert_eq!(
+            args,
+            vec!["-M", "dgl", "--offload-to-cpu", "--max-ram", "8", "--script", "/o/seg0.dgl"]
+        );
+
+        let w22_extra = build_wan22_extra_args(&extra);
+        assert!(w22_extra.contains(&"--temporal-tiling".into()));
+        assert!(w22_extra.contains(&"256x256".into()));
+        assert!(w22_extra.contains(&"3.0".into()));
+        assert!(!w22_extra.contains(&"8.0".into()));
+        assert!(!w22_extra.contains(&"--rng".into()));
+
+        let w22_args = build_video_sd_args(
+            Path::new("/m/wan22.gguf"),
+            Path::new("/m/t5.gguf"),
+            Path::new("/m/vae22.safetensors"),
+            Some(Path::new("/o/init.png")),
+            &job,
+            33,
+            16,
+            42,
+            &w22_extra,
+            Path::new("/o/seg0.avi"),
+        );
+        assert!(w22_args.windows(2).any(|w| w == ["-i", "/o/init.png"]));
+    }
+}
