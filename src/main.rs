@@ -56,8 +56,8 @@ struct Cli {
     ffmpeg_bin: String,
 
     /// Optional path to gpu-broker binary (if present, wraps sd-cli runs with exclusive GPU lock)
-    #[arg(long, default_value = "")]
-    gpu_broker: PathBuf,
+    #[arg(long)]
+    gpu_broker: Option<PathBuf>,
 
     /// Optional OpenAI-compatible chat completions endpoint for prompt optimization
     #[arg(long, default_value = "")]
@@ -68,12 +68,12 @@ struct Cli {
     llm_model: String,
 
     /// Optional path to llama-cli binary for on-demand CPU prompt optimization (0 MiB VRAM)
-    #[arg(long, default_value = "")]
-    llama_cli: PathBuf,
+    #[arg(long)]
+    llama_cli: Option<PathBuf>,
 
     /// Optional path to fast GGUF model for on-demand CPU prompt optimization
-    #[arg(long, default_value = "")]
-    llama_model: PathBuf,
+    #[arg(long)]
+    llama_model: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -121,11 +121,7 @@ struct UploadResponse {
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
-    let gpu_broker = if cli.gpu_broker.as_os_str().is_empty() {
-        None
-    } else {
-        Some(cli.gpu_broker)
-    };
+    let gpu_broker = cli.gpu_broker.filter(|p| !p.as_os_str().is_empty());
     let cfg = AppConfig {
         sd_cli: cli.sd_cli,
         models_dir: cli.models_dir,
@@ -142,8 +138,8 @@ async fn main() {
     let optimizer = OptimizerConfig {
         llm_url: cli.llm_url,
         llm_model: cli.llm_model,
-        llama_cli: (!cli.llama_cli.as_os_str().is_empty()).then_some(cli.llama_cli),
-        llama_model: (!cli.llama_model.as_os_str().is_empty()).then_some(cli.llama_model),
+        llama_cli: cli.llama_cli.filter(|p| !p.as_os_str().is_empty()),
+        llama_model: cli.llama_model.filter(|p| !p.as_os_str().is_empty()),
     };
 
     let state = AppState {
@@ -586,5 +582,37 @@ mod tests {
         assert_eq!(parse_byte_range("bytes=-100", 1000), Some((900, 999)));
         assert_eq!(parse_byte_range("bytes=1000-", 1000), None);
         assert_eq!(parse_byte_range("bytes=500-200", 1000), None);
+    }
+
+    #[test]
+    fn parses_zero_arg_cli() {
+        let cli = Cli::try_parse_from(["fooocus-studio"]).expect("zero-arg CLI should parse");
+        assert!(cli.gpu_broker.is_none());
+        assert!(cli.llama_cli.is_none());
+        assert!(cli.llama_model.is_none());
+        assert!(cli.llm_url.is_empty());
+    }
+
+    #[test]
+    fn parses_colab_cli_without_optional_flags() {
+        let cli = Cli::try_parse_from([
+            "fooocus-studio",
+            "--listen",
+            "127.0.0.1:7865",
+            "--sd-cli",
+            "/content/fooocus-workspace/bin/sd-cli",
+            "--models-dir",
+            "/content/fooocus-workspace/models",
+            "--output-dir",
+            "/content/fooocus-workspace/outputs",
+        ])
+        .expect("Colab CLI args should parse without --gpu-broker");
+        assert!(cli.gpu_broker.is_none());
+        assert!(cli.llama_cli.is_none());
+        assert!(cli.llama_model.is_none());
+        assert_eq!(
+            cli.sd_cli,
+            PathBuf::from("/content/fooocus-workspace/bin/sd-cli")
+        );
     }
 }

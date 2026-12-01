@@ -1,0 +1,36 @@
+name: Publish Studio Binary
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/**'
+      - 'assets/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/publish-studio-bin.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  publish-studio:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run unit tests
+        run: cargo test
+      - name: Build fooocus-studio release binary
+        run: |
+          cargo build --release
+          cp target/release/fooocus-studio fooocus-studio-linux-x86_64
+          chmod +x fooocus-studio-linux-x86_64
+          ls -lh fooocus-studio-linux-x86_64
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: colab-binaries
+          files: fooocus-studio-linux-x86_64
