@@ -31,7 +31,7 @@ Diseñado y validado empíricamente para hardware modesto (**8 GB VRAM + 12 GB R
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/PROGETTO-SILICEO/fooocus-studio/blob/main/notebooks/Fooocus_Studio_Colab.ipynb)
 
-Haz clic en **Open in Colab** para abrir [`Fooocus_Studio_Colab.ipynb` directamente en Google Colab](https://colab.research.google.com/github/PROGETTO-SILICEO/fooocus-studio/blob/main/notebooks/Fooocus_Studio_Colab.ipynb): selecciona GPU **T4**, ejecuta las celdas y accede desde el enlace `trycloudflare.com`.
+Haz clic en **Open in Colab** para abrir [`Fooocus_Studio_Colab.ipynb` directamente en Google Colab](https://colab.research.google.com/github/PROGETTO-SILICEO/fooocus-studio/blob/main/notebooks/Fooocus_Studio_Colab.ipynb): selecciona GPU **T4**, ejecuta las Celdas 1–2 (~15–20s para los binarios CUDA 13 precompilados), la Celda 3 (~2–4 min una vez por sesión para descargar todos los modelos desde Hugging Face, ~1 min solo SDXL) y accede desde el enlace `trycloudflare.com`.
 
 ## Inicio Rápido (Linux)
 

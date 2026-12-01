@@ -35,8 +35,9 @@ Progettato e validato empiricamente su hardware modesto: **8 GB VRAM** (es. NVID
 
 Apri [`Fooocus_Studio_Colab.ipynb` direttamente su Google Colab](https://colab.research.google.com/github/PROGETTO-SILICEO/fooocus-studio/blob/main/notebooks/Fooocus_Studio_Colab.ipynb):
 1. Imposta **Runtime → Cambia tipo di runtime → GPU T4**.
-2. Esegui le celle di setup (compila `stable-diffusion.cpp` + `fooocus-studio` con CUDA).
-3. Apri il link pubblico temporaneo `trycloudflare.com` e scarica i modelli con 1 clic dalla UI.
+2. Esegui le Celle 1–2 (~15–20 secondi: scarica i binari precompilati Linux CUDA 13, nessuna compilazione richiesta).
+3. Esegui la Cella 3 per scaricare i modelli da Hugging Face (**~1 min** solo SDXL, **~2–4 min** una tantum per sessione se lasci spuntati tutti i modelli SDXL + Wan 2.1 + Wan 2.2).
+4. Esegui la Cella 4 e apri il link pubblico temporaneo `trycloudflare.com` (o il link diretto Colab).
 
 ## Avvio rapido su PC Linux
 

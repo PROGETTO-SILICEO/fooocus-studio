@@ -37,8 +37,9 @@ A lightweight, **zero-Python** image and video generation studio inspired by Foo
 
 Click **Open in Colab** above to launch [`Fooocus_Studio_Colab.ipynb` directly on Google Colab](https://colab.research.google.com/github/PROGETTO-SILICEO/fooocus-studio/blob/main/notebooks/Fooocus_Studio_Colab.ipynb):
 1. Select **Runtime → Change runtime type → T4 GPU**.
-2. Run the setup cells (compiles `stable-diffusion.cpp` + `fooocus-studio` with CUDA).
-3. Open the generated `trycloudflare.com` URL and download models with 1 click from the UI.
+2. Run Cells 1–2 (~15–20 seconds: downloads prebuilt Linux CUDA 13 binaries — no local compilation needed).
+3. Run Cell 3 to download models from Hugging Face (**~1 min** for SDXL only, **~2–4 min** once per session if SDXL + Wan 2.1 + Wan 2.2 are all selected).
+4. Run Cell 4 and open the generated `trycloudflare.com` URL (or Colab's direct link).
 
 ## Quick Start (Linux / Local CUDA)
 
