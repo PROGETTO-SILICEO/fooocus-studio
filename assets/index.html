@@ -836,6 +836,7 @@
           <input id="strengthInput" type="range" min="0.15" max="0.95" step="0.05" value="0.65">
           <span id="strengthVal" class="queue-meta" style="font-size:11px;">0.65</span>
         </div>
+        <div id="flux3EditHint" class="queue-meta" style="display:none;font-size:11px;color:#9ecbff;margin-top:2px;">FLUX.3 Image Edit: descrivi nel prompt cosa modificare (lo stile e la scena vengono preservati automaticamente)</div>
       </div>
 
       <div>
@@ -1018,12 +1019,13 @@
 <script>
 const I18N = {
   en: {
-    brandSub: "Zero Python · SDXL + Wan 2.1 / 2.2 on stable-diffusion.cpp",
+    brandSub: "Zero Python · FLUX.3 Klein + SDXL + Wan 2.1 / 2.2 on stable-diffusion.cpp",
     btnModels: "Models & LoRA",
-    modeImg: "Image (SDXL)",
+    modeImg: "Image (FLUX.3 / SDXL)",
     modeVid: "Video (Wan)",
-    uploadBtn: "Upload photo from PC (Img2Img / Animate)",
+    uploadBtn: "Upload photo from PC (Img2Img / Edit / Animate)",
     lblStrength: "Denoise strength:",
+    flux3EditHint: "FLUX.3 Image Edit active: describe what to change in the prompt",
     optBtn: "✨ Optimize Prompt",
     optBusy: "✨ Optimizing...",
     promptPh: "Write your idea in any language (e.g. presenter on stage in evening gown) and click ✨ Optimize...",
@@ -1059,9 +1061,9 @@ const I18N = {
     galleryHead: "Queue & Recent Gallery",
     galleryItems: "{n} items",
     modalTitle: "Models, Video Engines & LoRA Manager (1-click)",
-    modalSub: "Download photorealistic checkpoints, Wan 2.1 / 2.2 video engines, companions and LoRAs directly into your models folder",
+    modalSub: "Download FLUX.3 Klein (T2I + Edit), photorealistic SDXL checkpoints, Wan 2.1 / 2.2 video engines, companions and LoRAs directly into your models folder",
     closeBtn: "Close ✕",
-    secCkpt: "Image Checkpoints (SDXL)",
+    secCkpt: "Image Checkpoints (FLUX.3 Klein & SDXL)",
     secVid: "Video Engines (Wan 2.1 VACE & Wan 2.2 TI2V 5B)",
     secComp: "Required Base Companions (VAE & Text Encoder)",
     secLora: "Detail & Contrast LoRAs",
@@ -1084,12 +1086,13 @@ const I18N = {
     toastQueuedW22: "Wan 2.2 5B video queued!"
   },
   it: {
-    brandSub: "Zero Python · SDXL + Wan 2.1 / 2.2 su stable-diffusion.cpp",
+    brandSub: "Zero Python · FLUX.3 Klein + SDXL + Wan 2.1 / 2.2 su stable-diffusion.cpp",
     btnModels: "Modelli & LoRA",
-    modeImg: "Immagine (SDXL)",
+    modeImg: "Immagine (FLUX.3 / SDXL)",
     modeVid: "Video (Wan)",
-    uploadBtn: "Carica foto dal PC (Img2Img / Anima)",
+    uploadBtn: "Carica foto dal PC (Img2Img / Edit / Anima)",
     lblStrength: "Forza modifica:",
+    flux3EditHint: "FLUX.3 Image Edit attivo: descrivi nel prompt cosa modificare",
     optBtn: "✨ Ottimizza Prompt",
     optBusy: "✨ Ottimizzo...",
     promptPh: "Scrivi anche in italiano (es. donna in abito da sera su un palco con microfono) e premi ✨ Ottimizza...",
@@ -1125,9 +1128,9 @@ const I18N = {
     galleryHead: "Coda & Galleria Recenti",
     galleryItems: "{n} elementi",
     modalTitle: "Gestione Modelli, Motori Video & LoRA (1 clic)",
-    modalSub: "Scarica checkpoint fotografici, motori video Wan, componenti base e LoRA direttamente nella tua cartella locale",
+    modalSub: "Scarica FLUX.3 Klein (T2I + Edit), checkpoint fotografici SDXL, motori video Wan, componenti base e LoRA direttamente nella tua cartella locale",
     closeBtn: "Chiudi ✕",
-    secCkpt: "Checkpoint Immagini (SDXL)",
+    secCkpt: "Checkpoint Immagini (FLUX.3 Klein & SDXL)",
     secVid: "Motori Video (Wan 2.1 VACE & Wan 2.2 TI2V 5B)",
     secComp: "Componenti Base Obbligatori (VAE & Text Encoder)",
     secLora: "LoRA Dettagli & Contrasto",
@@ -1150,12 +1153,13 @@ const I18N = {
     toastQueuedW22: "Video Wan 2.2 5B in coda!"
   },
   es: {
-    brandSub: "Cero Python · SDXL + Wan 2.1 / 2.2 sobre stable-diffusion.cpp",
+    brandSub: "Cero Python · FLUX.3 Klein + SDXL + Wan 2.1 / 2.2 sobre stable-diffusion.cpp",
     btnModels: "Modelos y LoRA",
-    modeImg: "Imagen (SDXL)",
+    modeImg: "Imagen (FLUX.3 / SDXL)",
     modeVid: "Video (Wan)",
-    uploadBtn: "Subir foto desde PC (Img2Img / Animar)",
+    uploadBtn: "Subir foto desde PC (Img2Img / Edit / Animar)",
     lblStrength: "Fuerza de cambio:",
+    flux3EditHint: "FLUX.3 Image Edit activo: describe en el prompt qué cambiar",
     optBtn: "✨ Optimizar Prompt",
     optBusy: "✨ Optimizando...",
     promptPh: "Escribe tu idea en español (ej. presentadora en escenario con vestido de noche) y pulsa ✨ Optimizar...",
@@ -1191,9 +1195,9 @@ const I18N = {
     galleryHead: "Cola y Galería Reciente",
     galleryItems: "{n} elementos",
     modalTitle: "Gestor de Modelos, Video y LoRA (1 clic)",
-    modalSub: "Descarga checkpoints fotográficos, motores Wan 2.1 / 2.2, componentes base y LoRAs en tu carpeta local",
+    modalSub: "Descarga FLUX.3 Klein (T2I + Edit), checkpoints fotográficos SDXL, motores Wan 2.1 / 2.2, componentes base y LoRAs en tu carpeta local",
     closeBtn: "Cerrar ✕",
-    secCkpt: "Checkpoints de Imagen (SDXL)",
+    secCkpt: "Checkpoints de Imagen (FLUX.3 Klein y SDXL)",
     secVid: "Motores de Video (Wan 2.1 VACE y Wan 2.2 TI2V 5B)",
     secComp: "Componentes Base Requeridos (VAE y Encoder)",
     secLora: "LoRAs de Detalle y Contraste",
@@ -1240,6 +1244,7 @@ const PRESETS = {
     { label: "832×1216 Portrait/Full", w: 832, h: 1216, steps: 6, cfg: 2.0, ckptHint: "RealVisXL" },
     { label: "1024×1024 Square HD", w: 1024, h: 1024, steps: 6, cfg: 2.0, ckptHint: "RealVisXL" },
     { label: "1216×832 Cinema 3:2", w: 1216, h: 832, steps: 6, cfg: 2.0, ckptHint: "RealVisXL" },
+    { label: "832×1216 FLUX.3 Klein (Edit/HD)", w: 832, h: 1216, steps: 16, cfg: 1.0, ckptHint: "flux3" },
     { label: "512×512 Turbo Draft", w: 512, h: 512, steps: 4, cfg: 1.0, ckptHint: "sd_xl_turbo" }
   ],
   video_wan21: [
@@ -1321,6 +1326,8 @@ function applyLanguage(lang) {
   el("modelsModalTitle").textContent = tr("modalTitle");
   el("modelsModalSub").textContent = tr("modalSub");
   el("btnCloseModelsModal").textContent = tr("closeBtn");
+  el("flux3EditHint").textContent = tr("flux3EditHint");
+  updateImageControlsVisibility();
   updateVideoEngineOptions();
   updateGenerateLabel();
   renderGallery();
@@ -1380,11 +1387,25 @@ function setMode(mode) {
   document.querySelectorAll(".image-only").forEach(node => {
     node.style.display = mode === "image" ? "" : "none";
   });
-  const hasInit = Boolean(state.initJobId || state.initUploadId);
-  el("strengthRow").style.display = (hasInit && mode === "image") ? "flex" : "none";
+  updateImageControlsVisibility();
   updateGenerateLabel();
   renderPresets();
   applyPreset(0);
+}
+
+function isFlux3Selected() {
+  return /^flux-?3/i.test(state.selectedCheckpoint || "");
+}
+
+function updateImageControlsVisibility() {
+  const hasInit = Boolean(state.initJobId || state.initUploadId);
+  const flux3 = isFlux3Selected();
+  const isImg = state.mode === "image";
+  el("strengthRow").style.display = (isImg && hasInit && !flux3) ? "flex" : "none";
+  el("flux3EditHint").style.display = (isImg && hasInit && flux3) ? "block" : "none";
+  if (el("lorasBox")) {
+    el("lorasBox").style.display = (isImg && !flux3) ? "" : "none";
+  }
 }
 
 function setInitSource(src) {
@@ -1394,7 +1415,7 @@ function setInitSource(src) {
     state.initUploadId = null;
     banner.style.display = "none";
     el("initImageThumb").src = "";
-    el("strengthRow").style.display = "none";
+    updateImageControlsVisibility();
     return;
   }
   state.initJobId = src.jobId || null;
@@ -1403,7 +1424,7 @@ function setInitSource(src) {
   el("initImageTitle").textContent = src.title || "Immagine di partenza agganciata";
   el("initImageMeta").textContent = src.meta || "Pronta";
   banner.style.display = "flex";
-  el("strengthRow").style.display = state.mode === "image" ? "flex" : "none";
+  updateImageControlsVisibility();
 }
 
 function updateDurationHint() {
@@ -1471,6 +1492,20 @@ function formatBytes(bytes) {
 }
 
 function syncDefaultLorasForCheckpoint() {
+  const flux3 = isFlux3Selected();
+  if (flux3) {
+    state.models
+      .filter(m => m.kind === "lora" && m.installed)
+      .forEach(m => {
+        const cur = state.loraChoices[m.filename] || { enabled: false, weight: m.default_weight ?? 0.6 };
+        cur.enabled = false;
+        state.loraChoices[m.filename] = cur;
+      });
+    renderLorasPanel();
+    updateImageControlsVisibility();
+    return;
+  }
+  updateImageControlsVisibility();
   if (state.lorasTouched) return;
   const isTurbo = (state.selectedCheckpoint || "").includes("turbo") || parseFloat(el("cfgInput").value) <= 1.1;
   state.models
@@ -2115,12 +2150,15 @@ async function submitJob() {
   } else {
     const ckpt = el("checkpointSelect").value;
     if (ckpt) payload.checkpoint = ckpt;
-    const activeLoras = Object.entries(state.loraChoices)
-      .filter(([, cfg]) => cfg.enabled && cfg.weight !== 0)
-      .map(([name, cfg]) => ({ name, weight: cfg.weight }));
-    if (activeLoras.length > 0) payload.loras = activeLoras;
-    if (state.initJobId || state.initUploadId) {
-      payload.strength = parseFloat(el("strengthInput").value);
+    const flux3 = /^flux-?3/i.test(ckpt || "");
+    if (!flux3) {
+      const activeLoras = Object.entries(state.loraChoices)
+        .filter(([, cfg]) => cfg.enabled && cfg.weight !== 0)
+        .map(([name, cfg]) => ({ name, weight: cfg.weight }));
+      if (activeLoras.length > 0) payload.loras = activeLoras;
+      if (state.initJobId || state.initUploadId) {
+        payload.strength = parseFloat(el("strengthInput").value);
+      }
     }
   }
 

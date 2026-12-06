@@ -171,6 +171,45 @@ const CURATED_MODELS: &[CatalogSpec] = &[
         recommended_cfg: None,
         default_weight: None,
     },
+    CatalogSpec {
+        id: "flux3_klein_q4",
+        name: "FLUX.3 Image Klein (T2I + Editing · Q4_K)",
+        filename: "flux3-image-klein-Q4_K.gguf",
+        url: "https://huggingface.co/leejet/flux-3-image-klein-GGUF/resolve/main/flux3-image-klein-Q4_K.gguf",
+        size_bytes: 3_514_023_104,
+        kind: ModelKind::Checkpoint,
+        subdir: "",
+        description: "Modello moderno Black Forest Labs per generazione Text-to-Image ed Editing guidato da prompt (16 step, CFG 1.0). Richiede Qwen3-VL 4B e FLUX.2 VAE.",
+        recommended_steps: Some(16),
+        recommended_cfg: Some(1.0),
+        default_weight: None,
+    },
+    CatalogSpec {
+        id: "qwen3_vl_4b_q4",
+        name: "Qwen3-VL 4B Text Encoder (Q4_K_M · per FLUX.3)",
+        filename: "Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+        url: "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/main/Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+        size_bytes: 2_497_281_664,
+        kind: ModelKind::Companion,
+        subdir: "",
+        description: "Text encoder multimodale Qwen3-VL 4B richiesto da FLUX.3 Image Klein.",
+        recommended_steps: None,
+        recommended_cfg: None,
+        default_weight: None,
+    },
+    CatalogSpec {
+        id: "flux2_vae",
+        name: "FLUX.2 VAE (Obbligatoria per FLUX.3)",
+        filename: "flux2-vae.safetensors",
+        url: "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
+        size_bytes: 336_213_556,
+        kind: ModelKind::Companion,
+        subdir: "",
+        description: "VAE ufficiale FLUX.2 richiesta per la generazione e l'editing con FLUX.3 Image Klein.",
+        recommended_steps: None,
+        recommended_cfg: None,
+        default_weight: None,
+    },
 ];
 
 /// Companion weights stored in `models_dir` that must not appear as image checkpoints.
@@ -178,6 +217,7 @@ const NON_CHECKPOINT_SAFETENSORS: &[&str] = &[
     "sdxl_vae.safetensors",
     "wan_2.1_vae.safetensors",
     "wan2.2_vae.safetensors",
+    "flux2-vae.safetensors",
 ];
 
 #[derive(Debug, Clone, Default)]
@@ -226,16 +266,30 @@ pub struct InstallModelResponse {
     pub message: String,
 }
 
-/// Validates a model or LoRA filename to block traversal and SD-CLI prompt-tag injection.
+/// Validates a model or LoRA `.safetensors` filename to block traversal and SD-CLI prompt-tag injection.
 pub fn is_safe_safetensors_name(name: &str) -> bool {
+    has_safe_weight_chars(name) && name.ends_with(".safetensors")
+}
+
+/// Validates an image checkpoint filename (`.safetensors` or `.gguf`) against traversal and tag injection.
+pub fn is_safe_checkpoint_name(name: &str) -> bool {
+    has_safe_weight_chars(name) && (name.ends_with(".safetensors") || name.ends_with(".gguf"))
+}
+
+fn has_safe_weight_chars(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 128
-        && name.ends_with(".safetensors")
         && !name.starts_with('.')
         && !name.contains("..")
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Returns true when the checkpoint filename targets Black Forest Labs' FLUX.3 architecture.
+pub fn is_flux3_checkpoint(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    low.starts_with("flux3") || low.starts_with("flux-3")
 }
 
 pub fn safetensors_stem(filename: &str) -> &str {
@@ -261,6 +315,10 @@ pub fn resolve_default_image_checkpoint(models_dir: &Path) -> Option<String> {
     let turbo = "sd_xl_turbo_1.0_fp16.safetensors";
     if models_dir.join(turbo).is_file() {
         return Some(turbo.to_string());
+    }
+    let flux3 = "flux3-image-klein-Q4_K.gguf";
+    if models_dir.join(flux3).is_file() {
+        return Some(flux3.to_string());
     }
     discover_custom_safetensors(models_dir, true).into_iter().next().map(|(f, _)| f)
 }
@@ -609,21 +667,31 @@ mod tests {
     fn validates_safetensors_filenames_strictly() {
         assert!(is_safe_safetensors_name("RealVisXL_V5.0_Lightning_fp16.safetensors"));
         assert!(is_safe_safetensors_name("add-detail-xl.safetensors"));
+        assert!(!is_safe_safetensors_name("flux3-image-klein-Q4_K.gguf"));
         assert!(!is_safe_safetensors_name("../evil.safetensors"));
         assert!(!is_safe_safetensors_name("sub/model.safetensors"));
         assert!(!is_safe_safetensors_name("bad<lora:1>.safetensors"));
         assert!(!is_safe_safetensors_name("model.ckpt"));
         assert!(!is_safe_safetensors_name(""));
+
+        assert!(is_safe_checkpoint_name("flux3-image-klein-Q4_K.gguf"));
+        assert!(is_safe_checkpoint_name("RealVisXL_V5.0_Lightning_fp16.safetensors"));
+        assert!(!is_safe_checkpoint_name("../evil.gguf"));
+        assert!(!is_safe_checkpoint_name("model.ckpt"));
+
+        assert!(is_flux3_checkpoint("flux3-image-klein-Q4_K.gguf"));
+        assert!(is_flux3_checkpoint("FLUX-3-dev.safetensors"));
+        assert!(!is_flux3_checkpoint("RealVisXL_V5.0_Lightning_fp16.safetensors"));
     }
 
     #[test]
     fn curated_catalog_has_valid_entries_and_subdirs() {
-        assert_eq!(CURATED_MODELS.len(), 10);
+        assert_eq!(CURATED_MODELS.len(), 13);
         for spec in CURATED_MODELS {
             assert!(spec.url.starts_with("https://huggingface.co/"));
             match spec.kind {
                 ModelKind::Checkpoint => {
-                    assert!(is_safe_safetensors_name(spec.filename));
+                    assert!(is_safe_checkpoint_name(spec.filename));
                     assert_eq!(spec.subdir, "");
                 }
                 ModelKind::Lora => {

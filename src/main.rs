@@ -91,6 +91,7 @@ struct HealthResponse {
     sd_cli_exists: bool,
     image_ready: bool,
     realvis_ready: bool,
+    flux3_ready: bool,
     video_ready: bool,
     vace_ready: bool,
     wan22_ready: bool,
@@ -196,9 +197,25 @@ async fn api_health(State(state): State<AppState>) -> Json<HealthResponse> {
         .join("RealVisXL_V5.0_Lightning_fp16.safetensors")
         .is_file();
     let sdxl_vae_ready = state.cfg.models_dir.join("sdxl_vae.safetensors").is_file();
-    let image_ready =
+    let sdxl_ready =
         catalog::resolve_default_image_checkpoint(&state.cfg.models_dir).is_some()
             && sdxl_vae_ready;
+    let flux3_ready = state
+        .cfg
+        .models_dir
+        .join("flux3-image-klein-Q4_K.gguf")
+        .is_file()
+        && state
+            .cfg
+            .models_dir
+            .join("Qwen3VL-4B-Instruct-Q4_K_M.gguf")
+            .is_file()
+        && state
+            .cfg
+            .models_dir
+            .join("flux2-vae.safetensors")
+            .is_file();
+    let image_ready = sdxl_ready || flux3_ready;
 
     let vace_ready = state
         .cfg
@@ -251,6 +268,7 @@ async fn api_health(State(state): State<AppState>) -> Json<HealthResponse> {
         sd_cli_exists,
         image_ready,
         realvis_ready,
+        flux3_ready,
         video_ready,
         vace_ready,
         wan22_ready,

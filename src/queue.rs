@@ -12,7 +12,10 @@ use tokio::process::Command;
 use tokio::sync::{mpsc, watch, Mutex, Notify};
 use uuid::Uuid;
 
-use crate::catalog::{is_safe_safetensors_name, resolve_default_image_checkpoint, safetensors_stem};
+use crate::catalog::{
+    is_flux3_checkpoint, is_safe_checkpoint_name, is_safe_safetensors_name,
+    resolve_default_image_checkpoint, safetensors_stem,
+};
 use crate::hardware::{detect_hardware, recommended_flags};
 use crate::prompt_opt::{merge_negative, DEFAULT_IMAGE_NEGATIVE};
 use crate::styles::apply_style;
@@ -238,8 +241,10 @@ pub fn validate_request(req: JobRequest) -> Result<ValidatedParams, String> {
             let trimmed = raw.trim().to_string();
             if trimmed.is_empty() {
                 None
-            } else if !is_safe_safetensors_name(&trimmed) {
-                return Err("Nome file checkpoint non valido (atteso .safetensors sicuro).".into());
+            } else if !is_safe_checkpoint_name(&trimmed) {
+                return Err(
+                    "Nome file checkpoint non valido (atteso .safetensors o .gguf sicuro).".into(),
+                );
             } else {
                 Some(trimmed)
             }
@@ -287,10 +292,11 @@ pub fn validate_request(req: JobRequest) -> Result<ValidatedParams, String> {
 
     match req.mode {
         JobMode::Image => {
+            let is_flux3 = checkpoint.as_deref().is_some_and(is_flux3_checkpoint);
             let width = req.width.unwrap_or(832);
             let height = req.height.unwrap_or(1216);
-            let steps = req.steps.unwrap_or(6);
-            let cfg_scale = req.cfg_scale.unwrap_or(2.0);
+            let steps = req.steps.unwrap_or(if is_flux3 { 16 } else { 6 });
+            let cfg_scale = req.cfg_scale.unwrap_or(if is_flux3 { 1.0 } else { 2.0 });
 
             if !(512..=1280).contains(&width) || !width.is_multiple_of(64) {
                 return Err("Larghezza immagine deve essere multipla di 64 tra 512 e 1280.".into());
@@ -304,7 +310,7 @@ pub fn validate_request(req: JobRequest) -> Result<ValidatedParams, String> {
             if !(1.0..=15.0).contains(&cfg_scale) {
                 return Err("CFG scale deve essere tra 1.0 e 15.0.".into());
             }
-            if cfg_scale > 1.1 {
+            if !is_flux3 && cfg_scale > 1.1 {
                 styled_negative = merge_negative(&styled_negative, DEFAULT_IMAGE_NEGATIVE);
             }
 
@@ -875,18 +881,23 @@ impl JobQueue {
     ) -> Result<(String, Option<String>), JobExecError> {
         let ckpt_name = match &job.checkpoint {
             Some(name) => {
-                if !is_safe_safetensors_name(name) {
+                if !is_safe_checkpoint_name(name) {
                     return Err(JobExecError::Failed("Nome checkpoint non valido.".into()));
                 }
                 name.clone()
             }
             None => resolve_default_image_checkpoint(&self.cfg.models_dir).ok_or_else(|| {
                 JobExecError::Failed(format!(
-                    "Nessun checkpoint SDXL trovato in {:?} (installa RealVisXL V5.0 Lightning o SDXL Turbo dalla UI).",
+                    "Nessun checkpoint trovato in {:?} (installa RealVisXL V5.0 Lightning, SDXL Turbo o FLUX.3 Klein dalla UI).",
                     self.cfg.models_dir
                 ))
             })?,
         };
+        if is_flux3_checkpoint(&ckpt_name) {
+            return self
+                .execute_flux3_image_job(job, stem, &ckpt_name, rec, cancel_rx)
+                .await;
+        }
         let ckpt = self.cfg.models_dir.join(&ckpt_name);
         let vae = self.cfg.models_dir.join("sdxl_vae.safetensors");
         if !ckpt.is_file() || !vae.is_file() {
@@ -976,6 +987,92 @@ impl JobQueue {
         self.set_job_meta(
             job.id,
             ckpt_name,
+            applied_flags,
+            "Caricamento modello".to_string(),
+            5,
+        )
+        .await;
+
+        self.run_sd_cli_segment(
+            job.id,
+            &args,
+            &[],
+            7400,
+            None,
+            5,
+            96,
+            cancel_rx,
+            std::slice::from_ref(&out_path),
+        )
+        .await?;
+
+        if !out_path.is_file() {
+            return Err(JobExecError::Failed(format!(
+                "File di output atteso non trovato: {:?}",
+                out_path
+            )));
+        }
+
+        Ok((out_name.clone(), Some(out_name)))
+    }
+
+    async fn execute_flux3_image_job(
+        &self,
+        job: &JobRecord,
+        stem: &str,
+        ckpt_name: &str,
+        rec: &crate::hardware::RecommendedFlags,
+        cancel_rx: &mut watch::Receiver<bool>,
+    ) -> Result<(String, Option<String>), JobExecError> {
+        let ckpt = self.cfg.models_dir.join(ckpt_name);
+        let llm = self.cfg.models_dir.join("Qwen3VL-4B-Instruct-Q4_K_M.gguf");
+        let vae = self.cfg.models_dir.join("flux2-vae.safetensors");
+        let mut missing = Vec::new();
+        if !ckpt.is_file() {
+            missing.push(ckpt_name);
+        }
+        if !llm.is_file() {
+            missing.push("Qwen3VL-4B-Instruct-Q4_K_M.gguf");
+        }
+        if !vae.is_file() {
+            missing.push("flux2-vae.safetensors");
+        }
+        if !missing.is_empty() {
+            return Err(JobExecError::Failed(format!(
+                "File FLUX.3 Klein mancanti in {:?}: {} (installali da Modelli & LoRA).",
+                self.cfg.models_dir,
+                missing.join(", ")
+            )));
+        }
+
+        let init_img = self
+            .resolve_init_source(
+                job.init_job_id,
+                job.init_upload_id,
+                "Immagine di riferimento per FLUX.3 Edit",
+            )
+            .await?;
+
+        let out_name = format!("{stem}.png");
+        let out_path = self.cfg.output_dir.join(&out_name);
+        let (args, applied_flags) = build_flux3_args(
+            &ckpt,
+            &llm,
+            &vae,
+            job,
+            init_img.as_deref(),
+            &rec.image_extra_args,
+            &out_path,
+        );
+
+        let model_label = if init_img.is_some() {
+            format!("{ckpt_name} (Edit)")
+        } else {
+            ckpt_name.to_string()
+        };
+        self.set_job_meta(
+            job.id,
+            model_label,
             applied_flags,
             "Caricamento modello".to_string(),
             5,
@@ -1468,6 +1565,57 @@ pub fn build_wan22_extra_args(base: &[String]) -> Vec<String> {
         "256x256".into(),
     ]);
     out
+}
+
+fn build_flux3_args(
+    ckpt_path: &Path,
+    llm_path: &Path,
+    vae_path: &Path,
+    job: &JobRecord,
+    init_image: Option<&Path>,
+    extra_args: &[String],
+    out_path: &Path,
+) -> (Vec<String>, Vec<String>) {
+    let mut args = vec![
+        "--diffusion-model".into(),
+        ckpt_path.to_string_lossy().into_owned(),
+        "--llm".into(),
+        llm_path.to_string_lossy().into_owned(),
+        "--vae".into(),
+        vae_path.to_string_lossy().into_owned(),
+        "-W".into(),
+        job.width.to_string(),
+        "-H".into(),
+        job.height.to_string(),
+        "--steps".into(),
+        job.steps.to_string(),
+        "--cfg-scale".into(),
+        format!("{:.2}", job.cfg_scale),
+        "--sampling-method".into(),
+        "euler".into(),
+        "--seed".into(),
+        job.seed.to_string(),
+        "-p".into(),
+        job.styled_prompt.clone(),
+    ];
+    let mut applied_flags = Vec::new();
+    if let Some(init_path) = init_image {
+        args.push("-r".into());
+        args.push(init_path.to_string_lossy().into_owned());
+        applied_flags.push("-r (FLUX.3 Edit)".into());
+    }
+    if !extra_args.iter().any(|a| a == "--offload-to-cpu") {
+        args.push("--offload-to-cpu".into());
+        applied_flags.push("--offload-to-cpu".into());
+    }
+    args.extend(extra_args.iter().cloned());
+    applied_flags.extend(extra_args.iter().cloned());
+    args.extend([
+        "-o".into(),
+        out_path.to_string_lossy().into_owned(),
+        "-v".into(),
+    ]);
+    (args, applied_flags)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2359,5 +2507,107 @@ mod tests {
             Path::new("/o/seg0.avi"),
         );
         assert!(w22_args.windows(2).any(|w| w == ["-i", "/o/init.png"]));
+    }
+
+    #[test]
+    fn validates_and_builds_flux3_klein_t2i_and_edit() {
+        let val = validate_request(JobRequest {
+            checkpoint: Some("flux3-image-klein-Q4_K.gguf".into()),
+            prompt: "a studio portrait in golden hour light".into(),
+            negative_prompt: String::new(),
+            steps: None,
+            cfg_scale: None,
+            ..sample_img_req(832, 1216, 2.0)
+        })
+        .expect("FLUX.3 Klein request should validate");
+
+        assert_eq!(val.steps, 16);
+        assert!((val.cfg_scale - 1.0).abs() < 1e-5);
+        assert!(!val.styled_negative.contains("fused fingers"));
+
+        let val_high_cfg = validate_request(JobRequest {
+            checkpoint: Some("flux3-image-klein-Q4_K.gguf".into()),
+            prompt: "a studio portrait in golden hour light".into(),
+            negative_prompt: String::new(),
+            style_id: "none".into(),
+            steps: None,
+            cfg_scale: Some(2.5),
+            ..sample_img_req(832, 1216, 2.5)
+        })
+        .expect("FLUX.3 Klein request with custom CFG should validate");
+        assert!(val_high_cfg.styled_negative.is_empty());
+
+        let job = JobRecord {
+            id: Uuid::new_v4(),
+            mode: JobMode::Image,
+            status: JobStatus::Queued,
+            prompt: val.prompt.clone(),
+            negative_prompt: val.negative_prompt.clone(),
+            styled_prompt: val.styled_prompt.clone(),
+            styled_negative: val.styled_negative.clone(),
+            style_id: val.style_id.clone(),
+            width: val.width,
+            height: val.height,
+            steps: val.steps,
+            cfg_scale: val.cfg_scale,
+            seed: val.seed,
+            video_frames: None,
+            fps: None,
+            duration_secs: None,
+            num_segments: None,
+            init_job_id: None,
+            checkpoint: val.checkpoint.clone(),
+            loras: Vec::new(),
+            init_upload_id: None,
+            strength: None,
+            video_engine: None,
+            model_used: "pending".into(),
+            applied_flags: vec![],
+            progress_pct: 0,
+            phase: "In coda".into(),
+            last_log: String::new(),
+            error: None,
+            output_file: None,
+            thumb_file: None,
+            created_at: Utc::now(),
+            started_at: None,
+            finished_at: None,
+            elapsed_secs: None,
+        };
+        let extra = vec![
+            "--flash-attn".into(),
+            "off,diffusion=on".into(),
+            "--vae-tiling".into(),
+        ];
+        let (t2i_args, t2i_flags) = build_flux3_args(
+            Path::new("/m/flux3-image-klein-Q4_K.gguf"),
+            Path::new("/m/Qwen3VL-4B-Instruct-Q4_K_M.gguf"),
+            Path::new("/m/flux2-vae.safetensors"),
+            &job,
+            None,
+            &extra,
+            Path::new("/o/out.png"),
+        );
+        assert!(t2i_args.windows(2).any(|w| w == ["--diffusion-model", "/m/flux3-image-klein-Q4_K.gguf"]));
+        assert!(t2i_args.windows(2).any(|w| w == ["--llm", "/m/Qwen3VL-4B-Instruct-Q4_K_M.gguf"]));
+        assert!(t2i_args.windows(2).any(|w| w == ["--vae", "/m/flux2-vae.safetensors"]));
+        assert!(t2i_args.windows(2).any(|w| w == ["--sampling-method", "euler"]));
+        assert!(t2i_args.contains(&"--offload-to-cpu".into()));
+        assert!(!t2i_args.contains(&"-r".into()));
+        assert!(!t2i_flags.iter().any(|f| f.contains("FLUX.3 Edit")));
+
+        let (edit_args, edit_flags) = build_flux3_args(
+            Path::new("/m/flux3-image-klein-Q4_K.gguf"),
+            Path::new("/m/Qwen3VL-4B-Instruct-Q4_K_M.gguf"),
+            Path::new("/m/flux2-vae.safetensors"),
+            &job,
+            Some(Path::new("/o/ref.png")),
+            &extra,
+            Path::new("/o/out_edit.png"),
+        );
+        assert!(edit_args.windows(2).any(|w| w == ["-r", "/o/ref.png"]));
+        assert!(!edit_args.contains(&"-i".into()));
+        assert!(!edit_args.contains(&"--strength".into()));
+        assert!(edit_flags.iter().any(|f| f.contains("FLUX.3 Edit")));
     }
 }
