@@ -161,7 +161,7 @@
   /* MODE TABS */
   .mode-switch {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, 1fr);
     gap: 6px;
     background: var(--bg-input);
     padding: 4px;
@@ -194,6 +194,35 @@
   .mode-btn.active.video-mode {
     color: #9ecbff;
     box-shadow: inset 0 0 0 1px rgba(92, 164, 255, 0.45);
+  }
+
+  .mode-btn.active.audio-mode {
+    color: #d6bcfa;
+    box-shadow: inset 0 0 0 1px rgba(183, 148, 244, 0.45);
+  }
+
+  .audio-stage-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    padding: 28px 24px;
+    width: min(560px, 92%);
+    background: rgba(20, 22, 32, 0.85);
+    border: 1px solid rgba(183, 148, 244, 0.35);
+    border-radius: 14px;
+    text-align: center;
+  }
+
+  .audio-stage-card audio {
+    width: 100%;
+  }
+
+  .badge-type.aud {
+    background: rgba(183, 148, 244, 0.22);
+    color: #d6bcfa;
+    border: 1px solid rgba(183, 148, 244, 0.45);
   }
 
   label.sec-label {
@@ -813,9 +842,10 @@
       <div class="mode-switch">
         <button id="btnModeImage" class="mode-btn active" type="button">Immagine (SDXL)</button>
         <button id="btnModeVideo" class="mode-btn" type="button">Video (Wan 2.1)</button>
+        <button id="btnModeAudio" class="mode-btn" type="button">Audio &amp; Musica</button>
       </div>
 
-      <div class="upload-strip">
+      <div class="upload-strip visual-only">
         <input id="uploadInput" type="file" accept="image/png,image/jpeg,image/webp" hidden>
         <button id="btnUploadPhoto" class="btn-secondary" type="button" style="flex:1;justify-content:center;">Carica foto dal PC (Img2Img / Anima)</button>
       </div>
@@ -886,7 +916,38 @@
         </select>
       </div>
 
-      <div>
+      <div class="audio-only" style="display:none;">
+        <label class="sec-label" for="audioEngineSelect">
+          <span id="lblAudioEngine">Motore Audio</span>
+          <span id="audioEngineBadge" style="font-weight:400;text-transform:none;">Stable Audio 3 Music</span>
+        </label>
+        <select id="audioEngineSelect" style="margin-bottom:10px;">
+          <option value="sa3_music">Stable Audio 3 Small (Musica Strumentale)</option>
+          <option value="sa3_sfx">Stable Audio 3 Small SFX (Effetti Sonori)</option>
+          <option value="acestep">ACE-Step 1.5 Turbo (Canzone Cantata + Lyrics)</option>
+        </select>
+        <div id="lyricsWrap" style="display:none;margin-bottom:10px;">
+          <label class="sec-label" for="lyricsInput"><span id="lblLyrics">Testo Canzone (Lyrics)</span></label>
+          <textarea id="lyricsInput" rows="4" placeholder="[Verse]&#10;Scrivi il testo da cantare (italiano, inglese, ecc.)...&#10;[Chorus]&#10;..."></textarea>
+        </div>
+        <label class="sec-label" for="audioDurationSelect">
+          <span id="lblAudioDuration">Durata Audio</span>
+          <span id="audioDurationHint" style="font-weight:400;text-transform:none;">15s stereo WAV</span>
+        </label>
+        <select id="audioDurationSelect">
+          <option value="5">5s</option>
+          <option value="10">10s</option>
+          <option value="15" selected>15s</option>
+          <option value="20">20s</option>
+          <option value="30">30s</option>
+          <option value="45">45s</option>
+          <option value="60">60s</option>
+          <option value="90">90s</option>
+          <option value="120">120s</option>
+        </select>
+      </div>
+
+      <div class="visual-only">
         <label class="sec-label"><span id="lblPresets">Preset Rapidi</span><span id="presetSummary">832×1216 · 6 step</span></label>
         <div id="presetsRow" class="presets-row"></div>
       </div>
@@ -900,7 +961,7 @@
         <div id="loraList" class="lora-list"></div>
       </details>
 
-      <div>
+      <div class="visual-only">
         <label class="sec-label"><span id="lblStyle">Stile Fooocus</span><span id="selectedStyleLabel">Fotorealistico</span></label>
         <div id="stylesGrid" class="styles-grid"></div>
       </div>
@@ -908,23 +969,23 @@
       <details class="adv">
         <summary id="lblAdvSummary">Impostazioni Avanzate (Seed, Risoluzione, Steps, Negative)</summary>
         <div class="adv-grid">
-          <div class="field adv-full">
+          <div class="field adv-full visual-only">
             <label id="lblNeg" for="negInput">Negative Prompt (filtri anatomici auto attivi con CFG &gt; 1.0)</label>
             <input id="negInput" type="text" placeholder="extra limbs, deformed hands, blurry, low quality...">
           </div>
-          <div class="field">
+          <div class="field visual-only">
             <label id="lblWidth" for="widthInput">Larghezza (px)</label>
             <input id="widthInput" type="number" step="32" min="320" max="1280" value="832">
           </div>
-          <div class="field">
+          <div class="field visual-only">
             <label id="lblHeight" for="heightInput">Altezza (px)</label>
             <input id="heightInput" type="number" step="32" min="320" max="1280" value="1216">
           </div>
-          <div class="field">
+          <div class="field visual-only">
             <label id="lblSteps" for="stepsInput">Steps</label>
             <input id="stepsInput" type="number" min="1" max="30" value="6">
           </div>
-          <div class="field">
+          <div class="field visual-only">
             <label id="lblCfg" for="cfgInput">CFG Scale</label>
             <input id="cfgInput" type="number" step="0.5" min="1" max="15" value="2.0">
           </div>
@@ -982,6 +1043,10 @@
             <div id="stagePills" class="stage-pills"></div>
           </div>
           <div class="stage-actions">
+            <div id="muxAudioBar" style="display:none;align-items:center;gap:6px;">
+              <select id="muxVideoSelect" style="max-width:210px;padding:6px 8px;font-size:12px;"></select>
+              <button id="btnMuxVideo" class="btn-secondary" type="button">Applica a Video</button>
+            </div>
             <button id="btnAnimatePrompt" class="btn-secondary" type="button">Anima (6s)</button>
             <button id="btnImg2Img" class="btn-secondary" type="button">Modifica / Varia</button>
             <button id="btnReuseParams" class="btn-secondary" type="button">Riusa Parametri</button>
@@ -1019,26 +1084,34 @@
 <script>
 const I18N = {
   en: {
-    brandSub: "Zero Python · FLUX.3 Klein + SDXL + Wan 2.1 / 2.2 on stable-diffusion.cpp",
+    brandSub: "Zero Python · FLUX.3 Klein + SDXL + Wan 2.1 / 2.2 + audio.cpp",
     btnModels: "Models & LoRA",
     modeImg: "Image (FLUX.3 / SDXL)",
     modeVid: "Video (Wan)",
+    modeAud: "Audio & Music",
     uploadBtn: "Upload photo from PC (Img2Img / Edit / Animate)",
     lblStrength: "Denoise strength:",
     flux3EditHint: "FLUX.3 Image Edit active: describe what to change in the prompt",
     optBtn: "✨ Optimize Prompt",
     optBusy: "✨ Optimizing...",
     promptPh: "Write your idea in any language (e.g. presenter on stage in evening gown) and click ✨ Optimize...",
+    audioPromptPh: "Describe the music genre, mood, instruments or sound effect (e.g. cinematic orchestral score, emotional piano and strings, 110 BPM)...",
     promptHint: "Ctrl+Enter to generate · ✨ Optimize translates to EN & adds anatomical negative",
     lblCheckpoint: "Image Model",
     lblBatch: "Batch",
     lblVideoEngine: "Video Engine",
     lblDuration: "Video Duration (continuous blocks)",
+    lblAudioEngine: "Audio Engine",
+    lblAudioDuration: "Audio Duration",
+    lblLyrics: "Song Lyrics (Vocal)",
+    lyricsPh: "[Verse]\nWrite the lyrics to sing (Italian, English, Spanish, etc.)...\n[Chorus]\n...",
     lblPresets: "Quick Presets",
     genImg: "Generate Image",
     genBatch: "Generate {n} Variants",
     genWan21: "Queue Wan 2.1 Video",
     genWan22: "Queue Wan 2.2 5B Video",
+    genAudioSa3: "Queue Audio (Stable Audio 3)",
+    genAudioAcestep: "Queue Song (ACE-Step 1.5)",
     lblLorasTitle: "Quality & Detail LoRAs",
     lblStyle: "Fooocus Style",
     lblAdvSummary: "Advanced Settings (Seed, Size, Steps, Negative)",
@@ -1052,19 +1125,23 @@ const I18N = {
     randBtn: "Random",
     cancelBtn: "Cancel",
     emptyTitle: "Ready to create locally",
-    emptyDesc: "Choose <strong>Image (SDXL)</strong> or <strong>Video (Wan 2.1 / Wan 2.2 5B)</strong>, write a prompt and click <strong>✨ Optimize</strong>. Runs 100% locally without Python.",
+    emptyDesc: "Choose <strong>Image (FLUX.3 / SDXL)</strong>, <strong>Video (Wan)</strong>, or <strong>Audio & Music</strong>. Everything runs 100% locally without Python.",
     animateBtn: "Animate (6s)",
     img2imgBtn: "Img2Img / Vary",
+    muxBtn: "Apply to Video",
+    muxBusy: "Muxing...",
+    muxOk: "Audio merged into new MP4 video!",
     reuseBtn: "Reuse Params",
     dlBtn: "Download",
     delBtn: "Delete",
     galleryHead: "Queue & Recent Gallery",
     galleryItems: "{n} items",
-    modalTitle: "Models, Video Engines & LoRA Manager (1-click)",
-    modalSub: "Download FLUX.3 Klein (T2I + Edit), photorealistic SDXL checkpoints, Wan 2.1 / 2.2 video engines, companions and LoRAs directly into your models folder",
+    modalTitle: "Models, Video, Audio & LoRA Manager (1-click)",
+    modalSub: "Download FLUX.3 Klein, photorealistic SDXL, Wan 2.1 / 2.2 video engines, Stable Audio 3 / ACE-Step music engines, companions and LoRAs locally",
     closeBtn: "Close ✕",
     secCkpt: "Image Checkpoints (FLUX.3 Klein & SDXL)",
     secVid: "Video Engines (Wan 2.1 VACE & Wan 2.2 TI2V 5B)",
+    secAudio: "Audio & Music Engines (audio.cpp / Stable Audio 3 / ACE-Step 1.5)",
     secComp: "Required Base Companions (VAE & Text Encoder)",
     secLora: "Detail & Contrast LoRAs",
     tagInstalled: "Installed",
@@ -1074,6 +1151,12 @@ const I18N = {
     wan21Opt: "Wan 2.1 1.3B (Fast · T2V + VACE)",
     wan22ReadyOpt: "Wan 2.2 TI2V 5B (High Quality 5B · 480p)",
     wan22MissingOpt: "Wan 2.2 TI2V 5B (Install in Models & LoRA)",
+    sa3MusicReadyOpt: "Stable Audio 3 Small Music (Instrumental · ~11s)",
+    sa3MusicMissingOpt: "Stable Audio 3 Music (Install in Models & LoRA)",
+    sa3SfxReadyOpt: "Stable Audio 3 Small SFX (Sound Effects / Foley)",
+    sa3SfxMissingOpt: "Stable Audio 3 SFX (Install in Models & LoRA)",
+    acestepReadyOpt: "ACE-Step 1.5 Turbo (Singing + Lyrics · 8 GB VRAM)",
+    acestepMissingOpt: "ACE-Step 1.5 Turbo (Install in Models & LoRA)",
     stQueued: "Queued",
     stRunning: "Running",
     stDone: "Done",
@@ -1083,29 +1166,38 @@ const I18N = {
     toastNeedPrompt: "Enter a prompt first.",
     toastQueuedImg: "Image queued!",
     toastQueuedW21: "Wan 2.1 video queued!",
-    toastQueuedW22: "Wan 2.2 5B video queued!"
+    toastQueuedW22: "Wan 2.2 5B video queued!",
+    toastQueuedAud: "Audio queued!"
   },
   it: {
-    brandSub: "Zero Python · FLUX.3 Klein + SDXL + Wan 2.1 / 2.2 su stable-diffusion.cpp",
+    brandSub: "Zero Python · FLUX.3 Klein + SDXL + Wan 2.1 / 2.2 + audio.cpp",
     btnModels: "Modelli & LoRA",
     modeImg: "Immagine (FLUX.3 / SDXL)",
     modeVid: "Video (Wan)",
+    modeAud: "Audio & Musica",
     uploadBtn: "Carica foto dal PC (Img2Img / Edit / Anima)",
     lblStrength: "Forza modifica:",
     flux3EditHint: "FLUX.3 Image Edit attivo: descrivi nel prompt cosa modificare",
     optBtn: "✨ Ottimizza Prompt",
     optBusy: "✨ Ottimizzo...",
     promptPh: "Scrivi anche in italiano (es. donna in abito da sera su un palco con microfono) e premi ✨ Ottimizza...",
+    audioPromptPh: "Descrivi stile musicale, strumenti, atmosfera o effetto sonoro (es. italian pop ballad, warm acoustic guitar, soft piano, 95 BPM)...",
     promptHint: "Ctrl+Invio per generare · ✨ Ottimizza traduce in EN e imposta il negative",
     lblCheckpoint: "Modello Immagini",
     lblBatch: "Varianti",
     lblVideoEngine: "Motore Video",
     lblDuration: "Durata Video (blocchi continui)",
+    lblAudioEngine: "Motore Audio",
+    lblAudioDuration: "Durata Audio",
+    lblLyrics: "Testo Canzone (Lyrics)",
+    lyricsPh: "[Verse]\nScrivi il testo da cantare (italiano, inglese, spagnolo, ecc.)...\n[Chorus]\n...",
     lblPresets: "Preset Rapidi",
     genImg: "Genera Immagine",
     genBatch: "Genera {n} Varianti",
     genWan21: "Accoda Video Wan 2.1",
     genWan22: "Accoda Video Wan 2.2 5B",
+    genAudioSa3: "Accoda Audio (Stable Audio 3)",
+    genAudioAcestep: "Accoda Canzone (ACE-Step 1.5)",
     lblLorasTitle: "LoRA Qualità & Dettagli",
     lblStyle: "Stile Fooocus",
     lblAdvSummary: "Impostazioni Avanzate (Seed, Risoluzione, Steps, Negative)",
@@ -1119,19 +1211,23 @@ const I18N = {
     randBtn: "Casuale",
     cancelBtn: "Annulla",
     emptyTitle: "Pronto a creare in locale",
-    emptyDesc: "Scegli <strong>Immagine (SDXL)</strong> oppure <strong>Video (Wan 2.1 / Wan 2.2 5B)</strong>, scrivi un prompt (anche in italiano) e usa <strong>✨ Ottimizza</strong>. Tutto gira sul tuo hardware senza Python.",
+    emptyDesc: "Scegli <strong>Immagine (FLUX.3 / SDXL)</strong>, <strong>Video (Wan)</strong> oppure <strong>Audio &amp; Musica</strong>. Tutto gira sul tuo hardware senza Python.",
     animateBtn: "Anima (6s)",
     img2imgBtn: "Modifica / Varia",
+    muxBtn: "Applica a Video",
+    muxBusy: "Unione...",
+    muxOk: "Audio unito al video in un nuovo MP4!",
     reuseBtn: "Riusa Parametri",
     dlBtn: "Scarica",
     delBtn: "Elimina",
     galleryHead: "Coda & Galleria Recenti",
     galleryItems: "{n} elementi",
-    modalTitle: "Gestione Modelli, Motori Video & LoRA (1 clic)",
-    modalSub: "Scarica FLUX.3 Klein (T2I + Edit), checkpoint fotografici SDXL, motori video Wan, componenti base e LoRA direttamente nella tua cartella locale",
+    modalTitle: "Gestione Modelli, Video, Audio & LoRA (1 clic)",
+    modalSub: "Scarica FLUX.3 Klein, checkpoint SDXL, motori video Wan, motori audio Stable Audio 3 / ACE-Step 1.5, componenti base e LoRA localmente",
     closeBtn: "Chiudi ✕",
     secCkpt: "Checkpoint Immagini (FLUX.3 Klein & SDXL)",
     secVid: "Motori Video (Wan 2.1 VACE & Wan 2.2 TI2V 5B)",
+    secAudio: "Motori Audio & Musica (audio.cpp / Stable Audio 3 / ACE-Step 1.5)",
     secComp: "Componenti Base Obbligatori (VAE & Text Encoder)",
     secLora: "LoRA Dettagli & Contrasto",
     tagInstalled: "Installato",
@@ -1141,6 +1237,12 @@ const I18N = {
     wan21Opt: "Wan 2.1 1.3B (Veloce · T2V + VACE)",
     wan22ReadyOpt: "Wan 2.2 TI2V 5B (Alta Qualità 5B · 480p)",
     wan22MissingOpt: "Wan 2.2 TI2V 5B (Installa da Modelli & LoRA)",
+    sa3MusicReadyOpt: "Stable Audio 3 Small Music (Strumentale · ~11s)",
+    sa3MusicMissingOpt: "Stable Audio 3 Music (Installa da Modelli & LoRA)",
+    sa3SfxReadyOpt: "Stable Audio 3 Small SFX (Effetti Sonori / Foley)",
+    sa3SfxMissingOpt: "Stable Audio 3 SFX (Installa da Modelli & LoRA)",
+    acestepReadyOpt: "ACE-Step 1.5 Turbo (Canzone Cantata + Testo)",
+    acestepMissingOpt: "ACE-Step 1.5 Turbo (Installa da Modelli & LoRA)",
     stQueued: "In coda",
     stRunning: "In corso",
     stDone: "Pronto",
@@ -1150,29 +1252,38 @@ const I18N = {
     toastNeedPrompt: "Inserisci un prompt prima di generare.",
     toastQueuedImg: "Immagine in coda!",
     toastQueuedW21: "Video Wan 2.1 in coda!",
-    toastQueuedW22: "Video Wan 2.2 5B in coda!"
+    toastQueuedW22: "Video Wan 2.2 5B in coda!",
+    toastQueuedAud: "Audio in coda!"
   },
   es: {
-    brandSub: "Cero Python · FLUX.3 Klein + SDXL + Wan 2.1 / 2.2 sobre stable-diffusion.cpp",
+    brandSub: "Cero Python · FLUX.3 Klein + SDXL + Wan 2.1 / 2.2 + audio.cpp",
     btnModels: "Modelos y LoRA",
     modeImg: "Imagen (FLUX.3 / SDXL)",
     modeVid: "Video (Wan)",
+    modeAud: "Audio y Música",
     uploadBtn: "Subir foto desde PC (Img2Img / Edit / Animar)",
     lblStrength: "Fuerza de cambio:",
     flux3EditHint: "FLUX.3 Image Edit activo: describe en el prompt qué cambiar",
     optBtn: "✨ Optimizar Prompt",
     optBusy: "✨ Optimizando...",
     promptPh: "Escribe tu idea en español (ej. presentadora en escenario con vestido de noche) y pulsa ✨ Optimizar...",
+    audioPromptPh: "Describe el estilo musical, instrumentos o efecto sonoro (ej. cinematic orchestral score, emotional piano, 110 BPM)...",
     promptHint: "Ctrl+Enter para generar · ✨ Optimizar traduce a EN y añade filtros anatómicos",
     lblCheckpoint: "Modelo de Imagen",
     lblBatch: "Variantes",
     lblVideoEngine: "Motor de Video",
     lblDuration: "Duración Video (bloques continuos)",
+    lblAudioEngine: "Motor de Audio",
+    lblAudioDuration: "Duración de Audio",
+    lblLyrics: "Letra de la Canción (Lyrics)",
+    lyricsPh: "[Verse]\nEscribe la letra para cantar (español, italiano, inglés, etc.)...\n[Chorus]\n...",
     lblPresets: "Preajustes Rápidos",
     genImg: "Generar Imagen",
     genBatch: "Generar {n} Variantes",
     genWan21: "Encolar Video Wan 2.1",
     genWan22: "Encolar Video Wan 2.2 5B",
+    genAudioSa3: "Encolar Audio (Stable Audio 3)",
+    genAudioAcestep: "Encolar Canción (ACE-Step 1.5)",
     lblLorasTitle: "LoRAs de Calidad y Detalle",
     lblStyle: "Estilo Fooocus",
     lblAdvSummary: "Ajustes Avanzados (Seed, Tamaño, Pasos, Negativo)",
@@ -1186,19 +1297,23 @@ const I18N = {
     randBtn: "Aleatorio",
     cancelBtn: "Cancelar",
     emptyTitle: "Listo para crear en local",
-    emptyDesc: "Elige <strong>Imagen (SDXL)</strong> o <strong>Video (Wan 2.1 / Wan 2.2 5B)</strong>, escribe un prompt y usa <strong>✨ Optimizar</strong>. Funciona 100% en tu hardware sin Python.",
+    emptyDesc: "Elige <strong>Imagen (FLUX.3 / SDXL)</strong>, <strong>Video (Wan)</strong> o <strong>Audio y Música</strong>. Funciona 100% en tu hardware sin Python.",
     animateBtn: "Animar (6s)",
     img2imgBtn: "Img2Img / Variar",
+    muxBtn: "Aplicar a Video",
+    muxBusy: "Uniendo...",
+    muxOk: "¡Audio unido al video en un nuevo MP4!",
     reuseBtn: "Reusar Parámetros",
     dlBtn: "Descargar",
     delBtn: "Eliminar",
     galleryHead: "Cola y Galería Reciente",
     galleryItems: "{n} elementos",
-    modalTitle: "Gestor de Modelos, Video y LoRA (1 clic)",
-    modalSub: "Descarga FLUX.3 Klein (T2I + Edit), checkpoints fotográficos SDXL, motores Wan 2.1 / 2.2, componentes base y LoRAs en tu carpeta local",
+    modalTitle: "Gestor de Modelos, Video, Audio y LoRA (1 clic)",
+    modalSub: "Descarga FLUX.3 Klein, checkpoints SDXL, motores Wan, motores de audio Stable Audio 3 / ACE-Step 1.5, componentes base y LoRAs localmente",
     closeBtn: "Cerrar ✕",
     secCkpt: "Checkpoints de Imagen (FLUX.3 Klein y SDXL)",
     secVid: "Motores de Video (Wan 2.1 VACE y Wan 2.2 TI2V 5B)",
+    secAudio: "Motores de Audio y Música (audio.cpp / Stable Audio 3 / ACE-Step 1.5)",
     secComp: "Componentes Base Requeridos (VAE y Encoder)",
     secLora: "LoRAs de Detalle y Contraste",
     tagInstalled: "Instalado",
@@ -1208,6 +1323,12 @@ const I18N = {
     wan21Opt: "Wan 2.1 1.3B (Rápido · T2V + VACE)",
     wan22ReadyOpt: "Wan 2.2 TI2V 5B (Alta Calidad 5B · 480p)",
     wan22MissingOpt: "Wan 2.2 TI2V 5B (Instalar en Modelos y LoRA)",
+    sa3MusicReadyOpt: "Stable Audio 3 Small Music (Instrumental · ~11s)",
+    sa3MusicMissingOpt: "Stable Audio 3 Music (Instalar en Modelos y LoRA)",
+    sa3SfxReadyOpt: "Stable Audio 3 Small SFX (Efectos de Sonido / Foley)",
+    sa3SfxMissingOpt: "Stable Audio 3 SFX (Instalar en Modelos y LoRA)",
+    acestepReadyOpt: "ACE-Step 1.5 Turbo (Canción Cantada + Letra)",
+    acestepMissingOpt: "ACE-Step 1.5 Turbo (Instalar en Modelos y LoRA)",
     stQueued: "En cola",
     stRunning: "En curso",
     stDone: "Listo",
@@ -1217,7 +1338,8 @@ const I18N = {
     toastNeedPrompt: "Escribe un prompt antes de generar.",
     toastQueuedImg: "¡Imagen en cola!",
     toastQueuedW21: "¡Video Wan 2.1 en cola!",
-    toastQueuedW22: "¡Video Wan 2.2 5B en cola!"
+    toastQueuedW22: "¡Video Wan 2.2 5B en cola!",
+    toastQueuedAud: "¡Audio en cola!"
   }
 };
 
@@ -1266,6 +1388,11 @@ let state = {
   mode: "image",
   videoEngine: "wan21",
   wan22Ready: false,
+  audioEngine: "sa3_music",
+  audioReady: false,
+  sa3MusicReady: false,
+  sa3SfxReady: false,
+  acestepReady: false,
   styleId: "photoreal",
   styles: [],
   jobs: [],
@@ -1293,15 +1420,20 @@ function applyLanguage(lang) {
   el("btnModelsModal").textContent = tr("btnModels");
   el("btnModeImage").textContent = tr("modeImg");
   el("btnModeVideo").textContent = tr("modeVid");
+  el("btnModeAudio").textContent = tr("modeAud");
   el("btnUploadPhoto").textContent = tr("uploadBtn");
   el("lblStrength").textContent = tr("lblStrength");
   el("btnOptimizePrompt").textContent = tr("optBtn");
-  el("promptInput").placeholder = tr("promptPh");
+  el("promptInput").placeholder = state.mode === "audio" ? tr("audioPromptPh") : tr("promptPh");
   el("promptHint").textContent = tr("promptHint");
   el("lblCheckpoint").textContent = tr("lblCheckpoint");
   el("lblBatch").textContent = tr("lblBatch");
   el("lblVideoEngine").textContent = tr("lblVideoEngine");
   el("lblDuration").textContent = tr("lblDuration");
+  el("lblAudioEngine").textContent = tr("lblAudioEngine");
+  el("lblAudioDuration").textContent = tr("lblAudioDuration");
+  el("lblLyrics").textContent = tr("lblLyrics");
+  el("lyricsInput").placeholder = tr("lyricsPh");
   el("lblPresets").textContent = tr("lblPresets");
   el("lblLorasTitle").textContent = tr("lblLorasTitle");
   el("lblStyle").textContent = tr("lblStyle");
@@ -1319,6 +1451,7 @@ function applyLanguage(lang) {
   if (el("stageEmptyDesc")) el("stageEmptyDesc").innerHTML = tr("emptyDesc");
   el("btnAnimatePrompt").textContent = tr("animateBtn");
   el("btnImg2Img").textContent = tr("img2imgBtn");
+  el("btnMuxVideo").textContent = tr("muxBtn");
   el("btnReuseParams").textContent = tr("reuseBtn");
   el("btnDownload").textContent = tr("dlBtn");
   el("btnDeleteStage").textContent = tr("delBtn");
@@ -1329,6 +1462,7 @@ function applyLanguage(lang) {
   el("flux3EditHint").textContent = tr("flux3EditHint");
   updateImageControlsVisibility();
   updateVideoEngineOptions();
+  updateAudioEngineUI();
   updateGenerateLabel();
   renderGallery();
   if (el("modelsModal").classList.contains("open")) renderModelsModal();
@@ -1336,7 +1470,10 @@ function applyLanguage(lang) {
 
 function getActivePresets() {
   if (state.mode === "image") return PRESETS.image;
-  return state.videoEngine === "wan22_5b" ? PRESETS.video_wan22_5b : PRESETS.video_wan21;
+  if (state.mode === "video") {
+    return state.videoEngine === "wan22_5b" ? PRESETS.video_wan22_5b : PRESETS.video_wan21;
+  }
+  return [];
 }
 
 function updateVideoEngineOptions() {
@@ -1357,6 +1494,26 @@ function updateVideoEngineOptions() {
     : "Wan 2.1 1.3B";
 }
 
+function updateAudioEngineUI() {
+  const sel = el("audioEngineSelect");
+  const optSa3M = sel.querySelector('option[value="sa3_music"]');
+  if (optSa3M) optSa3M.textContent = state.sa3MusicReady ? tr("sa3MusicReadyOpt") : tr("sa3MusicMissingOpt");
+  const optSa3S = sel.querySelector('option[value="sa3_sfx"]');
+  if (optSa3S) optSa3S.textContent = state.sa3SfxReady ? tr("sa3SfxReadyOpt") : tr("sa3SfxMissingOpt");
+  const optAce = sel.querySelector('option[value="acestep"]');
+  if (optAce) optAce.textContent = state.acestepReady ? tr("acestepReadyOpt") : tr("acestepMissingOpt");
+
+  const eng = state.audioEngine || "sa3_music";
+  el("lyricsWrap").style.display = eng === "acestep" ? "block" : "none";
+  el("audioEngineBadge").textContent = eng === "acestep"
+    ? "ACE-Step 1.5 Turbo"
+    : eng === "sa3_sfx"
+      ? "Stable Audio 3 SFX"
+      : "Stable Audio 3 Music";
+  const dur = parseInt(el("audioDurationSelect").value, 10) || 15;
+  el("audioDurationHint").textContent = `${dur}s stereo WAV · ${eng === "acestep" ? "48 kHz" : "44.1 kHz"}`;
+}
+
 function showToast(msg) {
   const t = el("toast");
   t.textContent = msg;
@@ -1371,6 +1528,12 @@ function updateGenerateLabel() {
       : tr("genWan21");
     return;
   }
+  if (state.mode === "audio") {
+    el("btnGenerate").textContent = state.audioEngine === "acestep"
+      ? tr("genAudioAcestep")
+      : tr("genAudioSa3");
+    return;
+  }
   const count = parseInt(el("batchSelect").value, 10) || 1;
   el("btnGenerate").textContent = count > 1 ? tr("genBatch", { n: count }) : tr("genImg");
 }
@@ -1381,16 +1544,28 @@ function setMode(mode) {
   el("btnModeImage").classList.toggle("active", mode === "image");
   el("btnModeVideo").classList.toggle("active", mode === "video");
   el("btnModeVideo").classList.toggle("video-mode", mode === "video");
+  el("btnModeAudio").classList.toggle("active", mode === "audio");
+  el("btnModeAudio").classList.toggle("audio-mode", mode === "audio");
   document.querySelectorAll(".video-only").forEach(node => {
     node.style.display = mode === "video" ? "block" : "none";
   });
   document.querySelectorAll(".image-only").forEach(node => {
     node.style.display = mode === "image" ? "" : "none";
   });
+  document.querySelectorAll(".audio-only").forEach(node => {
+    node.style.display = mode === "audio" ? "block" : "none";
+  });
+  document.querySelectorAll(".visual-only").forEach(node => {
+    node.style.display = mode === "audio" ? "none" : "";
+  });
+  el("promptInput").placeholder = mode === "audio" ? tr("audioPromptPh") : tr("promptPh");
   updateImageControlsVisibility();
+  updateAudioEngineUI();
   updateGenerateLabel();
-  renderPresets();
-  applyPreset(0);
+  if (mode !== "audio") {
+    renderPresets();
+    applyPreset(0);
+  }
 }
 
 function isFlux3Selected() {
@@ -1621,6 +1796,7 @@ function renderModelsModal() {
   const checkpoints = state.models.filter(m => m.kind === "checkpoint");
   const loras = state.models.filter(m => m.kind === "lora");
   const videoEngines = state.models.filter(m => m.kind === "video_engine");
+  const audioEngines = state.models.filter(m => m.kind === "audio_engine");
   const companions = state.models.filter(m => m.kind === "companion");
 
   const addSection = (title, items) => {
@@ -1641,9 +1817,11 @@ function renderModelsModal() {
         ? "LoRA"
         : m.kind === "video_engine"
           ? "Video Engine"
-          : m.kind === "companion"
-            ? "Companion"
-            : "Checkpoint";
+          : m.kind === "audio_engine"
+            ? "Audio Engine"
+            : m.kind === "companion"
+              ? "Companion"
+              : "Checkpoint";
       const statusTag = m.installed
         ? `<span class="model-tag ok">${tr("tagInstalled")}</span>`
         : m.status === "downloading"
@@ -1682,6 +1860,7 @@ function renderModelsModal() {
 
   addSection(tr("secCkpt"), checkpoints);
   addSection(tr("secVid"), videoEngines);
+  addSection(tr("secAudio"), audioEngines);
   addSection(tr("secComp"), companions);
   addSection(tr("secLora"), loras);
 }
@@ -1711,7 +1890,11 @@ async function refreshModels() {
     if (has5b && hasVae22) {
       state.wan22Ready = true;
     }
+    state.sa3MusicReady = state.sa3MusicReady || state.models.some(m => m.id === "sa3_small_music_q8" && m.installed);
+    state.sa3SfxReady = state.sa3SfxReady || state.models.some(m => m.id === "sa3_small_sfx_q8" && m.installed);
+    state.acestepReady = state.acestepReady || state.models.some(m => m.id === "acestep_15_turbo_q8" && m.installed);
     updateVideoEngineOptions();
+    updateAudioEngineUI();
     if (prevReady !== nowReady || Object.keys(state.loraChoices).length === 0) {
       syncDefaultLorasForCheckpoint();
     } else {
@@ -1925,13 +2108,34 @@ function renderStage(job) {
       img.src = url;
       img.alt = job.prompt;
       vp.appendChild(img);
+    } else if (job.mode === "audio") {
+      const wrap = document.createElement("div");
+      wrap.className = "audio-stage-card";
+      const title = document.createElement("div");
+      title.style.fontWeight = "600";
+      title.style.fontSize = "14px";
+      title.style.color = "#d6bcfa";
+      title.textContent = `🎵 ${job.model_used || "audio.cpp"} · ${job.duration_secs || 15}s WAV`;
+      const aud = document.createElement("audio");
+      aud.src = url;
+      aud.controls = true;
+      aud.autoplay = true;
+      wrap.appendChild(title);
+      if (job.lyrics) {
+        const lyr = document.createElement("pre");
+        lyr.style.cssText = "max-height:140px;overflow:auto;font-size:11.5px;color:var(--muted);white-space:pre-wrap;text-align:left;width:100%;margin:0;background:rgba(0,0,0,0.22);padding:10px;border-radius:8px;";
+        lyr.textContent = job.lyrics;
+        wrap.appendChild(lyr);
+      }
+      wrap.appendChild(aud);
+      vp.appendChild(wrap);
     } else {
       const vid = document.createElement("video");
       vid.src = url;
       vid.controls = true;
       vid.autoplay = true;
       vid.loop = true;
-      vid.muted = true;
+      vid.muted = false;
       vid.playsInline = true;
       vp.appendChild(vid);
     }
@@ -1943,12 +2147,12 @@ function renderStage(job) {
   const pills = el("stagePills");
   pills.innerHTML = "";
   const items = [
-    job.mode === "video" ? "VIDEO" : "IMG",
-    job.mode === "video" && job.duration_secs
-      ? `${job.duration_secs}s (${job.num_segments || 1} bl.)`
+    job.mode === "video" ? "VIDEO" : job.mode === "audio" ? "AUDIO" : "IMG",
+    (job.mode === "video" || job.mode === "audio") && job.duration_secs
+      ? (job.mode === "video" ? `${job.duration_secs}s (${job.num_segments || 1} bl.)` : `${job.duration_secs}s`)
       : "",
-    `${job.width}×${job.height}`,
-    `${job.steps} step`,
+    job.mode !== "audio" ? `${job.width}×${job.height}` : "",
+    job.mode !== "audio" ? `${job.steps} step` : "",
     `seed ${job.seed}`,
     job.elapsed_secs ? `${job.elapsed_secs}s` : "",
     job.model_used
@@ -1961,16 +2165,48 @@ function renderStage(job) {
 
   const dl = el("btnDownload");
   dl.href = `/api/outputs/${job.id}/media`;
-  dl.download = job.output_file || (job.mode === "video" ? "video.mp4" : "image.png");
+  dl.download = job.output_file || (job.mode === "video" ? "video.mp4" : job.mode === "audio" ? "audio.wav" : "image.png");
+
+  const muxBar = el("muxAudioBar");
+  const completedVideos = state.jobs.filter(j => j.mode === "video" && j.status === "completed");
+  if (job.mode === "audio" && completedVideos.length > 0) {
+    const muxSel = el("muxVideoSelect");
+    const prevVal = muxSel.value;
+    muxSel.innerHTML = "";
+    completedVideos.forEach(vj => {
+      const opt = document.createElement("option");
+      opt.value = vj.id;
+      const snippet = (vj.prompt || "Video").slice(0, 28);
+      opt.textContent = `${snippet} (${vj.duration_secs || "?"}s)`;
+      muxSel.appendChild(opt);
+    });
+    if (prevVal && completedVideos.some(v => v.id === prevVal)) muxSel.value = prevVal;
+    muxBar.style.display = "flex";
+    el("btnMuxVideo").onclick = () => muxAudioIntoVideo(muxSel.value, job.id);
+  } else {
+    muxBar.style.display = "none";
+  }
 
   el("btnReuseParams").onclick = () => {
     el("promptInput").value = job.prompt || "";
+    el("seedInput").value = String(job.seed);
+    if (job.mode === "audio") {
+      setMode("audio");
+      const eng = job.audio_engine || "sa3_music";
+      state.audioEngine = eng;
+      el("audioEngineSelect").value = eng;
+      el("lyricsInput").value = job.lyrics || "";
+      if (job.duration_secs) el("audioDurationSelect").value = String(job.duration_secs);
+      updateAudioEngineUI();
+      updateGenerateLabel();
+      showToast(`Parametri audio e seed ${job.seed} ripristinati!`);
+      return;
+    }
     el("negInput").value = job.negative_prompt || "";
     el("widthInput").value = String(job.width);
     el("heightInput").value = String(job.height);
     el("stepsInput").value = String(job.steps);
     el("cfgInput").value = String(job.cfg_scale);
-    el("seedInput").value = String(job.seed);
     state.styleId = job.style_id || "none";
     const found = state.styles.find(s => s.id === state.styleId);
     el("selectedStyleLabel").textContent = found ? found.name : state.styleId;
@@ -2049,10 +2285,12 @@ function renderGallery() {
     const media = document.createElement("div");
     media.className = "thumb-media";
     const badge = document.createElement("span");
-    badge.className = "badge-type" + (job.mode === "video" ? " vid" : "");
+    badge.className = "badge-type" + (job.mode === "video" ? " vid" : job.mode === "audio" ? " aud" : "");
     badge.textContent = job.mode === "video"
       ? (job.duration_secs ? `VID ${job.duration_secs}s` : "VID")
-      : "IMG";
+      : job.mode === "audio"
+        ? (job.duration_secs ? `AUD ${job.duration_secs}s` : "AUD")
+        : "IMG";
     media.appendChild(badge);
 
     if (job.status !== "running") {
@@ -2069,10 +2307,18 @@ function renderGallery() {
     }
 
     if (job.status === "completed") {
-      const img = document.createElement("img");
-      img.src = `/api/outputs/${job.id}/thumb`;
-      img.loading = "lazy";
-      media.appendChild(img);
+      if (job.mode === "audio") {
+        const ic = document.createElement("div");
+        ic.className = "queue-meta";
+        ic.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:4px;font-size:22px;color:#d6bcfa;";
+        ic.innerHTML = `<span>🎵</span><span style="font-size:10.5px;">${escapeHtml(job.audio_engine || "audio")}</span>`;
+        media.appendChild(ic);
+      } else {
+        const img = document.createElement("img");
+        img.src = `/api/outputs/${job.id}/thumb`;
+        img.loading = "lazy";
+        media.appendChild(img);
+      }
     } else {
       const ph = document.createElement("span");
       ph.className = "queue-meta";
@@ -2092,7 +2338,9 @@ function renderGallery() {
     st.className = `status-dot st-${job.status}`;
     st.textContent = statusLabel(job.status);
     const right = document.createElement("span");
-    right.textContent = job.elapsed_secs ? `${job.elapsed_secs}s` : `${job.width}×${job.height}`;
+    right.textContent = job.elapsed_secs
+      ? `${job.elapsed_secs}s`
+      : (job.mode === "audio" ? `${job.duration_secs || 15}s WAV` : `${job.width}×${job.height}`);
     sub.appendChild(st);
     sub.appendChild(right);
 
@@ -2120,34 +2368,72 @@ function escapeHtml(s) {
   }[ch]));
 }
 
+async function muxAudioIntoVideo(videoJobId, audioJobId) {
+  if (!videoJobId || !audioJobId) return;
+  const btn = el("btnMuxVideo");
+  btn.disabled = true;
+  btn.textContent = tr("muxBusy");
+  try {
+    const res = await fetch(`/api/jobs/${videoJobId}/mux-audio`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ audio_job_id: audioJobId })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "Mux audio fallito");
+      return;
+    }
+    state.selectedJobId = data.id;
+    showToast(tr("muxOk"));
+    await refreshJobs();
+    renderStage(data);
+  } catch (_) {
+    showToast("Errore di rete durante il mux audio.");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = tr("muxBtn");
+  }
+}
+
 async function submitJob() {
   const prompt = el("promptInput").value.trim();
   if (!prompt) {
-    showToast("Inserisci un prompt prima di generare.");
+    showToast(tr("toastNeedPrompt"));
     el("promptInput").focus();
     return;
   }
   const payload = {
     mode: state.mode,
     prompt,
-    negative_prompt: el("negInput").value.trim(),
-    style_id: state.styleId,
-    width: parseInt(el("widthInput").value, 10),
-    height: parseInt(el("heightInput").value, 10),
-    steps: parseInt(el("stepsInput").value, 10),
-    cfg_scale: parseFloat(el("cfgInput").value),
     seed: parseInt(el("seedInput").value, 10),
   };
 
-  if (state.initJobId) payload.init_job_id = state.initJobId;
-  if (state.initUploadId) payload.init_upload_id = state.initUploadId;
+  if (state.mode === "audio") {
+    const eng = el("audioEngineSelect").value || "sa3_music";
+    payload.audio_engine = eng;
+    payload.duration_secs = parseInt(el("audioDurationSelect").value, 10) || 15;
+    if (eng === "acestep") {
+      const lyr = el("lyricsInput").value.trim();
+      if (lyr) payload.lyrics = lyr;
+    }
+  } else {
+    payload.negative_prompt = el("negInput").value.trim();
+    payload.style_id = state.styleId;
+    payload.width = parseInt(el("widthInput").value, 10);
+    payload.height = parseInt(el("heightInput").value, 10);
+    payload.steps = parseInt(el("stepsInput").value, 10);
+    payload.cfg_scale = parseFloat(el("cfgInput").value);
+    if (state.initJobId) payload.init_job_id = state.initJobId;
+    if (state.initUploadId) payload.init_upload_id = state.initUploadId;
+  }
 
   if (state.mode === "video") {
     payload.video_engine = el("videoEngineSelect").value || "wan21";
     payload.duration_secs = parseInt(el("durationSelect").value, 10);
     payload.video_frames = parseInt(el("framesInput").value, 10);
     payload.fps = parseInt(el("fpsInput").value, 10);
-  } else {
+  } else if (state.mode === "image") {
     const ckpt = el("checkpointSelect").value;
     if (ckpt) payload.checkpoint = ckpt;
     const flux3 = /^flux-?3/i.test(ckpt || "");
@@ -2183,8 +2469,10 @@ async function submitJob() {
     showToast(batchCount > 1
       ? `${batchCount} varianti accodate!`
       : (state.mode === "image"
-        ? "Immagine in coda!"
-        : (state.videoEngine === "wan22_5b" ? "Video Wan 2.2 5B in coda!" : "Video Wan 2.1 in coda!")));
+        ? tr("toastQueuedImg")
+        : state.mode === "audio"
+          ? tr("toastQueuedAud")
+          : (state.videoEngine === "wan22_5b" ? tr("toastQueuedW22") : tr("toastQueuedW21"))));
     await refreshJobs();
     renderStage(firstJob);
   } catch (_) {
@@ -2229,6 +2517,7 @@ async function deleteJob(id) {
 async function init() {
   el("btnModeImage").onclick = () => setMode("image");
   el("btnModeVideo").onclick = () => setMode("video");
+  el("btnModeAudio").onclick = () => setMode("audio");
   el("btnGenerate").onclick = submitJob;
   el("btnRandSeed").onclick = () => { el("seedInput").value = "-1"; };
   el("btnClearInit").onclick = () => setInitSource(null);
@@ -2277,6 +2566,12 @@ async function init() {
     renderPresets();
     applyPreset(0);
   };
+  el("audioEngineSelect").onchange = () => {
+    state.audioEngine = el("audioEngineSelect").value || "sa3_music";
+    updateAudioEngineUI();
+    updateGenerateLabel();
+  };
+  el("audioDurationSelect").onchange = updateAudioEngineUI;
   el("durationSelect").onchange = updateDurationHint;
   el("framesInput").onchange = updateDurationHint;
   el("fpsInput").onchange = updateDurationHint;
@@ -2313,7 +2608,12 @@ async function init() {
           const health = await res.json();
           state.gpuBrokerAvailable = Boolean(health.gpu_broker_available);
           state.wan22Ready = Boolean(health.wan22_ready);
+          state.audioReady = Boolean(health.audio_ready);
+          state.sa3MusicReady = Boolean(health.sa3_music_ready);
+          state.sa3SfxReady = Boolean(health.sa3_sfx_ready);
+          state.acestepReady = Boolean(health.acestep_ready);
           updateVideoEngineOptions();
+          updateAudioEngineUI();
         }
       } catch (_) {}
     })(),

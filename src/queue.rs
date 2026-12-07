@@ -23,6 +23,7 @@ use crate::styles::apply_style;
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub sd_cli: PathBuf,
+    pub audio_cli: Option<PathBuf>,
     pub models_dir: PathBuf,
     pub output_dir: PathBuf,
     pub ffmpeg_bin: String,
@@ -34,6 +35,7 @@ pub struct AppConfig {
 pub enum JobMode {
     Image,
     Video,
+    Audio,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +56,9 @@ pub struct LoraSelection {
 
 pub const VIDEO_ENGINE_WAN21: &str = "wan21";
 pub const VIDEO_ENGINE_WAN22_5B: &str = "wan22_5b";
+pub const AUDIO_ENGINE_SA3_MUSIC: &str = "sa3_music";
+pub const AUDIO_ENGINE_SA3_SFX: &str = "sa3_sfx";
+pub const AUDIO_ENGINE_ACESTEP: &str = "acestep";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct JobRequest {
@@ -82,6 +87,10 @@ pub struct JobRequest {
     pub strength: Option<f32>,
     #[serde(default)]
     pub video_engine: Option<String>,
+    #[serde(default)]
+    pub audio_engine: Option<String>,
+    #[serde(default)]
+    pub lyrics: Option<String>,
 }
 
 fn default_style_id() -> String {
@@ -121,6 +130,10 @@ pub struct JobRecord {
     pub strength: Option<f32>,
     #[serde(default)]
     pub video_engine: Option<String>,
+    #[serde(default)]
+    pub audio_engine: Option<String>,
+    #[serde(default)]
+    pub lyrics: Option<String>,
     pub model_used: String,
     pub applied_flags: Vec<String>,
     pub progress_pct: u8,
@@ -165,6 +178,8 @@ pub struct ValidatedParams {
     pub init_upload_id: Option<Uuid>,
     pub strength: Option<f32>,
     pub video_engine: Option<String>,
+    pub audio_engine: Option<String>,
+    pub lyrics: Option<String>,
 }
 
 /// Computes `(num_segments, frames_per_segment, total_frames)` for video jobs.
@@ -336,6 +351,8 @@ pub fn validate_request(req: JobRequest) -> Result<ValidatedParams, String> {
                 init_upload_id: req.init_upload_id,
                 strength,
                 video_engine: None,
+                audio_engine: None,
+                lyrics: None,
             })
         }
         JobMode::Video => {
@@ -406,6 +423,66 @@ pub fn validate_request(req: JobRequest) -> Result<ValidatedParams, String> {
                 init_upload_id: req.init_upload_id,
                 strength: None,
                 video_engine: Some(video_engine),
+                audio_engine: None,
+                lyrics: None,
+            })
+        }
+        JobMode::Audio => {
+            let audio_engine = match req.audio_engine.as_deref().map(str::trim) {
+                None | Some("") | Some(AUDIO_ENGINE_SA3_MUSIC) => AUDIO_ENGINE_SA3_MUSIC.to_string(),
+                Some(AUDIO_ENGINE_SA3_SFX) => AUDIO_ENGINE_SA3_SFX.to_string(),
+                Some(AUDIO_ENGINE_ACESTEP) => AUDIO_ENGINE_ACESTEP.to_string(),
+                Some(other) => {
+                    return Err(format!(
+                        "Motore audio non supportato: '{other}'. Valori ammessi: {AUDIO_ENGINE_SA3_MUSIC}, {AUDIO_ENGINE_SA3_SFX}, {AUDIO_ENGINE_ACESTEP}."
+                    ));
+                }
+            };
+            let default_dur = if audio_engine == AUDIO_ENGINE_ACESTEP {
+                20
+            } else {
+                15
+            };
+            let duration_secs = req.duration_secs.unwrap_or(default_dur);
+            if !(3..=120).contains(&duration_secs) {
+                return Err("La durata audio deve essere tra 3 e 120 secondi.".into());
+            }
+            let lyrics = req
+                .lyrics
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            if let Some(ref l) = lyrics {
+                if l.chars().count() > 4000 {
+                    return Err("Il testo (lyrics) supera il limite di 4000 caratteri.".into());
+                }
+            }
+
+            Ok(ValidatedParams {
+                mode: JobMode::Audio,
+                prompt: prompt.clone(),
+                negative_prompt: String::new(),
+                styled_prompt: prompt,
+                styled_negative: String::new(),
+                style_id: "none".to_string(),
+                width: 0,
+                height: 0,
+                steps: 0,
+                cfg_scale: 0.0,
+                seed,
+                video_frames: None,
+                fps: None,
+                duration_secs: Some(duration_secs),
+                num_segments: None,
+                init_job_id: None,
+                checkpoint: None,
+                loras: Vec::new(),
+                init_upload_id: None,
+                strength: None,
+                video_engine: None,
+                audio_engine: Some(audio_engine),
+                lyrics,
             })
         }
     }
@@ -539,6 +616,8 @@ impl JobQueue {
             init_upload_id: p.init_upload_id,
             strength: p.strength,
             video_engine: p.video_engine,
+            audio_engine: p.audio_engine,
+            lyrics: p.lyrics,
             model_used: "pending".to_string(),
             applied_flags: Vec::new(),
             progress_pct: 0,
@@ -725,6 +804,15 @@ impl JobQueue {
                 let p = self.cfg.output_dir.join(format!("{stem}.mp4"));
                 p.is_file().then_some((p, "video/mp4"))
             }
+            JobMode::Audio => {
+                for (ext, mime) in [("wav", "audio/wav"), ("mp3", "audio/mpeg")] {
+                    let p = self.cfg.output_dir.join(format!("{stem}.{ext}"));
+                    if p.is_file() {
+                        return Some((p, mime));
+                    }
+                }
+                None
+            }
         }
     }
 
@@ -744,7 +832,172 @@ impl JobQueue {
                 let p = self.cfg.output_dir.join(format!("{stem}_thumb.png"));
                 p.is_file().then_some((p, "image/png"))
             }
+            JobMode::Audio => None,
         }
+    }
+
+    pub async fn mux_audio_into_video(
+        &self,
+        video_job_id: Uuid,
+        audio_job_id: Uuid,
+    ) -> Result<JobRecord, (StatusCode, String)> {
+        let (video_job, audio_job, video_path, audio_path) = {
+            let st = self.state.lock().await;
+            let v_job = st.jobs.get(&video_job_id).cloned().ok_or_else(|| {
+                (StatusCode::NOT_FOUND, "Video non trovato.".to_string())
+            })?;
+            let a_job = st.jobs.get(&audio_job_id).cloned().ok_or_else(|| {
+                (StatusCode::NOT_FOUND, "Audio non trovato.".to_string())
+            })?;
+            if v_job.mode != JobMode::Video || v_job.status != JobStatus::Completed {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "Il job sorgente deve essere un video completato.".to_string(),
+                ));
+            }
+            if a_job.mode != JobMode::Audio || a_job.status != JobStatus::Completed {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "Il job audio deve essere un audio completato.".to_string(),
+                ));
+            }
+            let v_path = self
+                .cfg
+                .output_dir
+                .join(format!("{}.mp4", video_job_id.hyphenated()));
+            if !v_path.is_file() {
+                return Err((
+                    StatusCode::NOT_FOUND,
+                    "File MP4 video non trovato su disco.".to_string(),
+                ));
+            }
+            let mut found_audio = None;
+            for ext in ["wav", "mp3"] {
+                let p = self
+                    .cfg
+                    .output_dir
+                    .join(format!("{}.{ext}", audio_job_id.hyphenated()));
+                if p.is_file() {
+                    found_audio = Some(p);
+                    break;
+                }
+            }
+            let a_path = found_audio.ok_or_else(|| {
+                (
+                    StatusCode::NOT_FOUND,
+                    "File audio WAV/MP3 non trovato su disco.".to_string(),
+                )
+            })?;
+            (v_job, a_job, v_path, a_path)
+        };
+
+        let new_id = Uuid::new_v4();
+        let new_stem = new_id.hyphenated().to_string();
+        let out_name = format!("{new_stem}.mp4");
+        let out_path = self.cfg.output_dir.join(&out_name);
+
+        let ffmpeg_out = Command::new(&self.cfg.ffmpeg_bin)
+            .args([
+                "-y",
+                "-i",
+                &video_path.to_string_lossy(),
+                "-i",
+                &audio_path.to_string_lossy(),
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-shortest",
+                "-movflags",
+                "+faststart",
+                &out_path.to_string_lossy(),
+            ])
+            .output()
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("Avvio ffmpeg mux fallito: {e}"),
+                )
+            })?;
+
+        if !ffmpeg_out.status.success() || !out_path.is_file() {
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!(
+                    "Mux audio+video ffmpeg fallito: {}",
+                    String::from_utf8_lossy(&ffmpeg_out.stderr)
+                ),
+            ));
+        }
+
+        let old_thumb = self
+            .cfg
+            .output_dir
+            .join(format!("{}_thumb.png", video_job_id.hyphenated()));
+        let new_thumb_name = if old_thumb.is_file() {
+            let tn = format!("{new_stem}_thumb.png");
+            let tp = self.cfg.output_dir.join(&tn);
+            let _ = tokio::fs::copy(&old_thumb, &tp).await;
+            Some(tn)
+        } else {
+            None
+        };
+
+        let now = Utc::now();
+        let record = JobRecord {
+            id: new_id,
+            mode: JobMode::Video,
+            status: JobStatus::Completed,
+            prompt: format!("{} [Audio: {}]", video_job.prompt, audio_job.prompt),
+            negative_prompt: video_job.negative_prompt,
+            styled_prompt: video_job.styled_prompt,
+            styled_negative: video_job.styled_negative,
+            style_id: video_job.style_id,
+            width: video_job.width,
+            height: video_job.height,
+            steps: video_job.steps,
+            cfg_scale: video_job.cfg_scale,
+            seed: video_job.seed,
+            video_frames: video_job.video_frames,
+            fps: video_job.fps,
+            duration_secs: video_job.duration_secs,
+            num_segments: video_job.num_segments,
+            init_job_id: Some(video_job.id),
+            checkpoint: video_job.checkpoint,
+            loras: video_job.loras,
+            init_upload_id: video_job.init_upload_id,
+            strength: video_job.strength,
+            video_engine: video_job.video_engine,
+            audio_engine: audio_job.audio_engine,
+            lyrics: audio_job.lyrics,
+            model_used: format!("{} + {}", video_job.model_used, audio_job.model_used),
+            applied_flags: vec!["ffmpeg-audio-mux".to_string()],
+            progress_pct: 100,
+            phase: "Completato (Video + Audio)".to_string(),
+            last_log: "Mux audio AAC 192k completato".to_string(),
+            error: None,
+            output_file: Some(out_name),
+            thumb_file: new_thumb_name,
+            created_at: now,
+            started_at: Some(now),
+            finished_at: Some(now),
+            elapsed_secs: Some(0.1),
+        };
+
+        {
+            let mut st = self.state.lock().await;
+            st.order.push(record.id);
+            st.jobs.insert(record.id, record.clone());
+        }
+        self.persist_history().await;
+        Ok(record)
     }
 
     async fn worker_loop(&self) {
@@ -825,29 +1078,39 @@ impl JobQueue {
         job: &JobRecord,
         cancel_rx: &mut watch::Receiver<bool>,
     ) -> Result<(String, Option<String>), JobExecError> {
-        if !self.cfg.sd_cli.is_file() {
-            return Err(JobExecError::Failed(format!(
-                "sd-cli non trovato in {:?}",
-                self.cfg.sd_cli
-            )));
-        }
-
         let hw = detect_hardware().await;
         let has_broker = self.cfg.gpu_broker.as_ref().is_some_and(|p| p.is_file());
         if !has_broker {
-            check_vram_headroom(hw.vram_total_mib, hw.vram_free_mib)
-                .map_err(JobExecError::Failed)?;
+            let needs_large_vram = !matches!(job.mode, JobMode::Audio)
+                || job.audio_engine.as_deref() == Some(AUDIO_ENGINE_ACESTEP);
+            if needs_large_vram {
+                check_vram_headroom(hw.vram_total_mib, hw.vram_free_mib)
+                    .map_err(JobExecError::Failed)?;
+            }
         }
         let rec = recommended_flags(&hw);
         let stem = job.id.hyphenated().to_string();
 
         match job.mode {
             JobMode::Image => {
+                if !self.cfg.sd_cli.is_file() {
+                    return Err(JobExecError::Failed(format!(
+                        "sd-cli non trovato in {:?}",
+                        self.cfg.sd_cli
+                    )));
+                }
                 self.execute_image_job(job, &stem, &rec, cancel_rx).await
             }
             JobMode::Video => {
+                if !self.cfg.sd_cli.is_file() {
+                    return Err(JobExecError::Failed(format!(
+                        "sd-cli non trovato in {:?}",
+                        self.cfg.sd_cli
+                    )));
+                }
                 self.execute_video_job(job, &stem, &rec, cancel_rx).await
             }
+            JobMode::Audio => self.execute_audio_job(job, &stem, &hw, cancel_rx).await,
         }
     }
 
@@ -1359,6 +1622,83 @@ impl JobQueue {
         Ok((final_mp4_name, Some(thumb_name)))
     }
 
+    async fn execute_audio_job(
+        &self,
+        job: &JobRecord,
+        stem: &str,
+        hw: &crate::hardware::HardwareSnapshot,
+        cancel_rx: &mut watch::Receiver<bool>,
+    ) -> Result<(String, Option<String>), JobExecError> {
+        let audio_cli = self
+            .cfg
+            .audio_cli
+            .as_ref()
+            .filter(|p| p.is_file())
+            .ok_or_else(|| {
+                JobExecError::Failed(
+                    "audiocpp_cli non configurato o non trovato (avvia con --audio-cli /percorso/audiocpp_cli)."
+                        .into(),
+                )
+            })?;
+
+        let engine = job
+            .audio_engine
+            .as_deref()
+            .unwrap_or(AUDIO_ENGINE_SA3_MUSIC);
+        let (model_fname, need_mib) = match engine {
+            AUDIO_ENGINE_SA3_SFX => ("stable-audio-3-small-sfx-q8_0.gguf", 2500_u64),
+            AUDIO_ENGINE_ACESTEP => ("ace-step-1.5-turbo-q8_0.gguf", 7400_u64),
+            _ => ("stable-audio-3-small-music-q8_0.gguf", 2500_u64),
+        };
+        let model_path = self.cfg.models_dir.join(model_fname);
+        if !model_path.is_file() {
+            return Err(JobExecError::Failed(format!(
+                "Modello audio mancante in {:?}: {} (scaricalo da Modelli & LoRA).",
+                self.cfg.models_dir, model_fname
+            )));
+        }
+
+        let use_cuda = hw.vram_total_mib > 0;
+        let low_vram = hw.vram_total_mib > 0 && hw.vram_total_mib <= 10_240;
+        let out_name = format!("{stem}.wav");
+        let out_path = self.cfg.output_dir.join(&out_name);
+        let (args, applied_flags) =
+            build_audio_cli_args(&model_path, engine, job, use_cuda, low_vram, &out_path);
+
+        self.set_job_meta(
+            job.id,
+            model_fname.to_string(),
+            applied_flags,
+            "Generazione audio".to_string(),
+            10,
+        )
+        .await;
+
+        self.run_tool_segment(
+            audio_cli,
+            "audiocpp_cli",
+            job.id,
+            &args,
+            &[],
+            need_mib,
+            None,
+            10,
+            96,
+            cancel_rx,
+            std::slice::from_ref(&out_path),
+        )
+        .await?;
+
+        if !out_path.is_file() {
+            return Err(JobExecError::Failed(format!(
+                "File audio atteso non trovato: {:?}",
+                out_path
+            )));
+        }
+
+        Ok((out_name, None))
+    }
+
     async fn set_job_meta(
         &self,
         id: Uuid,
@@ -1389,11 +1729,42 @@ impl JobQueue {
         cancel_rx: &mut watch::Receiver<bool>,
         temp_files: &[PathBuf],
     ) -> Result<(), JobExecError> {
+        self.run_tool_segment(
+            &self.cfg.sd_cli,
+            "sd-cli",
+            job_id,
+            sd_args,
+            envs,
+            need_mib,
+            phase_prefix,
+            pct_start,
+            pct_end,
+            cancel_rx,
+            temp_files,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_tool_segment(
+        &self,
+        tool_bin: &Path,
+        tool_label: &str,
+        job_id: Uuid,
+        tool_args: &[String],
+        envs: &[(String, String)],
+        need_mib: u64,
+        phase_prefix: Option<&str>,
+        pct_start: u8,
+        pct_end: u8,
+        cancel_rx: &mut watch::Receiver<bool>,
+        temp_files: &[PathBuf],
+    ) -> Result<(), JobExecError> {
         let has_broker = self.cfg.gpu_broker.as_deref().is_some_and(|p| p.is_file());
         let (bin, args) = build_broker_command(
             self.cfg.gpu_broker.as_deref(),
-            &self.cfg.sd_cli,
-            sd_args,
+            tool_bin,
+            tool_args,
             need_mib,
         );
 
@@ -1507,7 +1878,7 @@ impl JobQueue {
 
             let tail = recent_lines.into_iter().collect::<Vec<_>>().join(" | ");
             return Err(JobExecError::Failed(format!(
-                "sd-cli terminato con codice {:?}: {tail}",
+                "{tool_label} terminato con codice {:?}: {tail}",
                 status.code()
             )));
         }
@@ -1614,6 +1985,70 @@ fn build_flux3_args(
         "-o".into(),
         out_path.to_string_lossy().into_owned(),
         "-v".into(),
+    ]);
+    (args, applied_flags)
+}
+
+pub fn build_audio_cli_args(
+    model_path: &Path,
+    engine: &str,
+    job: &JobRecord,
+    use_cuda: bool,
+    low_vram: bool,
+    out_path: &Path,
+) -> (Vec<String>, Vec<String>) {
+    let is_acestep = engine == AUDIO_ENGINE_ACESTEP;
+    let family = if is_acestep { "ace_step" } else { "stable_audio" };
+    let backend = if use_cuda { "cuda" } else { "cpu" };
+    let mut args = vec![
+        "--task".into(),
+        "gen".into(),
+        "--family".into(),
+        family.into(),
+        "--model".into(),
+        model_path.to_string_lossy().into_owned(),
+        "--backend".into(),
+        backend.into(),
+    ];
+    let mut applied_flags = vec![format!("--family {family}"), format!("--backend {backend}")];
+
+    if is_acestep {
+        args.extend(["--task-route".into(), "text2music".into()]);
+        if low_vram {
+            args.extend([
+                "--session-option".into(),
+                "ace_step.mem_saver=true".into(),
+                "--session-option".into(),
+                "ace_step.vae_tile_frames=128".into(),
+                "--session-option".into(),
+                "ace_step.vae_tile_overlap_frames=32".into(),
+            ]);
+            applied_flags.push("mem_saver+vae_tile=128/32".into());
+        }
+        if let Some(ref l) = job.lyrics {
+            let trimmed = l.trim();
+            if !trimmed.is_empty() {
+                args.push("--lyrics".into());
+                args.push(trimmed.to_string());
+                applied_flags.push("--lyrics".into());
+            }
+        }
+    }
+
+    let dur = job
+        .duration_secs
+        .unwrap_or(if is_acestep { 20 } else { 15 });
+    args.extend([
+        "--text".into(),
+        job.styled_prompt.clone(),
+        "--duration-seconds".into(),
+        dur.to_string(),
+        "--seed".into(),
+        job.seed.to_string(),
+        "--metrics".into(),
+        "--log".into(),
+        "--out".into(),
+        out_path.to_string_lossy().into_owned(),
     ]);
     (args, applied_flags)
 }
@@ -2143,6 +2578,8 @@ mod tests {
             init_upload_id: None,
             strength: None,
             video_engine: None,
+            audio_engine: None,
+            lyrics: None,
         }
     }
 
@@ -2233,6 +2670,8 @@ mod tests {
                 init_upload_id: None,
                 strength: None,
                 video_engine: None,
+                audio_engine: None,
+                lyrics: None,
             });
             let v = ok_vid.unwrap_or_else(|e| panic!("failed for {w}x{h}: {e}"));
             assert_eq!(v.num_segments, Some(3));
@@ -2257,6 +2696,8 @@ mod tests {
             init_upload_id: None,
             strength: None,
             video_engine: Some(VIDEO_ENGINE_WAN22_5B.into()),
+            audio_engine: None,
+            lyrics: None,
         })
         .unwrap();
         assert_eq!(ok_wan22.video_engine.as_deref(), Some(VIDEO_ENGINE_WAN22_5B));
@@ -2283,6 +2724,8 @@ mod tests {
             init_upload_id: None,
             strength: None,
             video_engine: Some(VIDEO_ENGINE_WAN22_5B.into()),
+            audio_engine: None,
+            lyrics: None,
         });
         assert!(too_small_wan22.is_err());
 
@@ -2305,6 +2748,8 @@ mod tests {
             init_upload_id: None,
             strength: None,
             video_engine: Some("unknown_engine".into()),
+            audio_engine: None,
+            lyrics: None,
         });
         assert!(bad_frames.is_err());
     }
@@ -2434,6 +2879,8 @@ mod tests {
             init_upload_id: None,
             strength: None,
             video_engine: Some(VIDEO_ENGINE_WAN21.into()),
+            audio_engine: None,
+            lyrics: None,
             model_used: "pending".into(),
             applied_flags: vec![],
             progress_pct: 0,
@@ -2561,6 +3008,8 @@ mod tests {
             init_upload_id: None,
             strength: None,
             video_engine: None,
+            audio_engine: None,
+            lyrics: None,
             model_used: "pending".into(),
             applied_flags: vec![],
             progress_pct: 0,
@@ -2609,5 +3058,146 @@ mod tests {
         assert!(!edit_args.contains(&"-i".into()));
         assert!(!edit_args.contains(&"--strength".into()));
         assert!(edit_flags.iter().any(|f| f.contains("FLUX.3 Edit")));
+    }
+
+    #[test]
+    fn validates_and_builds_audio_jobs() {
+        let sa3 = validate_request(JobRequest {
+            mode: JobMode::Audio,
+            prompt: "warm cinematic acoustic guitar".into(),
+            negative_prompt: "".into(),
+            style_id: "photoreal".into(),
+            width: None,
+            height: None,
+            steps: None,
+            cfg_scale: None,
+            seed: Some(42),
+            video_frames: None,
+            fps: None,
+            duration_secs: None,
+            init_job_id: None,
+            checkpoint: None,
+            loras: Vec::new(),
+            init_upload_id: None,
+            strength: None,
+            video_engine: None,
+            audio_engine: None,
+            lyrics: Some("   ".into()),
+        })
+        .expect("SA3 default audio request should validate");
+        assert_eq!(sa3.audio_engine.as_deref(), Some(AUDIO_ENGINE_SA3_MUSIC));
+        assert_eq!(sa3.duration_secs, Some(15));
+        assert!(sa3.lyrics.is_none());
+        assert_eq!(sa3.styled_prompt, "warm cinematic acoustic guitar");
+        assert!(sa3.styled_negative.is_empty());
+
+        let ace = validate_request(JobRequest {
+            mode: JobMode::Audio,
+            prompt: "Italian acoustic pop".into(),
+            negative_prompt: "".into(),
+            style_id: "none".into(),
+            width: None,
+            height: None,
+            steps: None,
+            cfg_scale: None,
+            seed: Some(7),
+            video_frames: None,
+            fps: None,
+            duration_secs: Some(25),
+            init_job_id: None,
+            checkpoint: None,
+            loras: Vec::new(),
+            init_upload_id: None,
+            strength: None,
+            video_engine: None,
+            audio_engine: Some(AUDIO_ENGINE_ACESTEP.into()),
+            lyrics: Some("[verse]\nCanta con me".into()),
+        })
+        .expect("ACE-Step audio request should validate");
+        assert_eq!(ace.audio_engine.as_deref(), Some(AUDIO_ENGINE_ACESTEP));
+        assert_eq!(ace.duration_secs, Some(25));
+        assert_eq!(ace.lyrics.as_deref(), Some("[verse]\nCanta con me"));
+
+        assert!(validate_request(JobRequest {
+            mode: JobMode::Audio,
+            prompt: "bad duration".into(),
+            duration_secs: Some(2),
+            audio_engine: Some(AUDIO_ENGINE_SA3_SFX.into()),
+            ..sample_img_req(832, 1216, 2.0)
+        })
+        .is_err());
+
+        assert!(validate_request(JobRequest {
+            mode: JobMode::Audio,
+            prompt: "bad engine".into(),
+            duration_secs: Some(15),
+            audio_engine: Some("unknown_audio".into()),
+            ..sample_img_req(832, 1216, 2.0)
+        })
+        .is_err());
+
+        let ace_job = JobRecord {
+            id: Uuid::new_v4(),
+            mode: JobMode::Audio,
+            status: JobStatus::Queued,
+            prompt: ace.prompt.clone(),
+            negative_prompt: String::new(),
+            styled_prompt: ace.styled_prompt.clone(),
+            styled_negative: String::new(),
+            style_id: "none".into(),
+            width: 0,
+            height: 0,
+            steps: 0,
+            cfg_scale: 0.0,
+            seed: 7,
+            video_frames: None,
+            fps: None,
+            duration_secs: ace.duration_secs,
+            num_segments: None,
+            init_job_id: None,
+            checkpoint: None,
+            loras: Vec::new(),
+            init_upload_id: None,
+            strength: None,
+            video_engine: None,
+            audio_engine: ace.audio_engine.clone(),
+            lyrics: ace.lyrics.clone(),
+            model_used: "pending".into(),
+            applied_flags: vec![],
+            progress_pct: 0,
+            phase: "In coda".into(),
+            last_log: String::new(),
+            error: None,
+            output_file: None,
+            thumb_file: None,
+            created_at: Utc::now(),
+            started_at: None,
+            finished_at: None,
+            elapsed_secs: None,
+        };
+        let (ace_args, _) = build_audio_cli_args(
+            Path::new("/m/ace-step-1.5-turbo-q8_0.gguf"),
+            AUDIO_ENGINE_ACESTEP,
+            &ace_job,
+            true,
+            true,
+            Path::new("/o/song.wav"),
+        );
+        assert!(ace_args.windows(2).any(|w| w == ["--family", "ace_step"]));
+        assert!(ace_args.windows(2).any(|w| w == ["--task-route", "text2music"]));
+        assert!(ace_args.contains(&"ace_step.mem_saver=true".into()));
+        assert!(ace_args.contains(&"ace_step.vae_tile_frames=128".into()));
+        assert!(ace_args.windows(2).any(|w| w == ["--lyrics", "[verse]\nCanta con me"]));
+
+        let (sa_args, _) = build_audio_cli_args(
+            Path::new("/m/sa3.gguf"),
+            AUDIO_ENGINE_SA3_MUSIC,
+            &ace_job,
+            true,
+            true,
+            Path::new("/o/music.wav"),
+        );
+        assert!(sa_args.windows(2).any(|w| w == ["--family", "stable_audio"]));
+        assert!(!sa_args.contains(&"--lyrics".into()));
     }
 }

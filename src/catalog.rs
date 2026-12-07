@@ -13,6 +13,7 @@ pub enum ModelKind {
     Checkpoint,
     Lora,
     VideoEngine,
+    AudioEngine,
     Companion,
 }
 
@@ -210,6 +211,45 @@ const CURATED_MODELS: &[CatalogSpec] = &[
         recommended_cfg: None,
         default_weight: None,
     },
+    CatalogSpec {
+        id: "sa3_small_music_q8",
+        name: "Stable Audio 3 Small Music (Strumentale · Q8_0)",
+        filename: "stable-audio-3-small-music-q8_0.gguf",
+        url: "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/Stable-Audio-3-Small-Music-GGUF/stable-audio-3-small-music-q8_0.gguf",
+        size_bytes: 1_683_576_608,
+        kind: ModelKind::AudioEngine,
+        subdir: "",
+        description: "Generazione musica strumentale stereo 44.1kHz in ~10s su 8 GB VRAM (~1.3 GB VRAM). File GGUF tutto-in-uno.",
+        recommended_steps: None,
+        recommended_cfg: None,
+        default_weight: None,
+    },
+    CatalogSpec {
+        id: "sa3_small_sfx_q8",
+        name: "Stable Audio 3 Small SFX (Effetti Sonori · Q8_0)",
+        filename: "stable-audio-3-small-sfx-q8_0.gguf",
+        url: "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/Stable-Audio-3-Small-SFX-GGUF/stable-audio-3-small-sfx-q8_0.gguf",
+        size_bytes: 1_683_576_512,
+        kind: ModelKind::AudioEngine,
+        subdir: "",
+        description: "Effetti sonori, foley e ambienti audio stereo 44.1kHz (~1.3 GB VRAM). File GGUF tutto-in-uno.",
+        recommended_steps: None,
+        recommended_cfg: None,
+        default_weight: None,
+    },
+    CatalogSpec {
+        id: "acestep_15_turbo_q8",
+        name: "ACE-Step 1.5 Turbo (Canzoni con Testo 50+ lingue · Q8_0)",
+        filename: "ace-step-1.5-turbo-q8_0.gguf",
+        url: "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/ACE-Step1.5-GGUF/turbo/ace-step-1.5-turbo-q8_0.gguf",
+        size_bytes: 6_185_468_096,
+        kind: ModelKind::AudioEngine,
+        subdir: "",
+        description: "Canzoni complete stereo 48kHz con voce e testo cantato (italiano incluso, 1.7x real-time su 8 GB VRAM).",
+        recommended_steps: None,
+        recommended_cfg: None,
+        default_weight: None,
+    },
 ];
 
 /// Companion weights stored in `models_dir` that must not appear as image checkpoints.
@@ -384,7 +424,7 @@ impl ModelManager {
                 ModelKind::Lora => {
                     known_loras.insert(spec.filename);
                 }
-                ModelKind::VideoEngine | ModelKind::Companion => {}
+                ModelKind::VideoEngine | ModelKind::AudioEngine | ModelKind::Companion => {}
             }
 
             let path = target_path_for_spec(&self.models_dir, spec);
@@ -686,7 +726,7 @@ mod tests {
 
     #[test]
     fn curated_catalog_has_valid_entries_and_subdirs() {
-        assert_eq!(CURATED_MODELS.len(), 13);
+        assert_eq!(CURATED_MODELS.len(), 16);
         for spec in CURATED_MODELS {
             assert!(spec.url.starts_with("https://huggingface.co/"));
             match spec.kind {
@@ -698,7 +738,7 @@ mod tests {
                     assert!(is_safe_safetensors_name(spec.filename));
                     assert_eq!(spec.subdir, "loras");
                 }
-                ModelKind::VideoEngine | ModelKind::Companion => {
+                ModelKind::VideoEngine | ModelKind::AudioEngine | ModelKind::Companion => {
                     assert!(
                         spec.filename.ends_with(".gguf") || is_safe_safetensors_name(spec.filename),
                         "unexpected extension: {}",

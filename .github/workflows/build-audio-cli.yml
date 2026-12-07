@@ -1,0 +1,57 @@
+name: Build Audio CLI (CUDA 13)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/build-audio-cli.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-audiocpp-cli-cuda13:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Install CUDA 13.0 minimal build toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake ninja-build wget
+          wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb
+          sudo dpkg -i cuda-keyring_1.1-1_all.deb
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cuda-minimal-build-13-0 libcublas-dev-13-0
+
+      - name: Clone 0xShug0/audio.cpp
+        run: |
+          git clone --depth 1 --recursive --shallow-submodules https://github.com/0xShug0/audio.cpp.git
+
+      - name: Configure and build audiocpp_cli (CUDA 13.0 for sm_75/80/89)
+        run: |
+          export PATH=/usr/local/cuda-13.0/bin:$PATH
+          nvcc --version
+          cmake -S audio.cpp -B audio.cpp/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DENGINE_ENABLE_CUDA=ON \
+            -DCMAKE_CUDA_ARCHITECTURES="75;80;89" \
+            -DGGML_CUDA_FA_ALL_QUANTS=OFF \
+            -DENGINE_BUILD_TESTS=OFF \
+            -DENGINE_BUILD_EXAMPLES=OFF
+          cmake --build audio.cpp/build --target audiocpp_cli -j$(nproc)
+          ldd audio.cpp/build/bin/audiocpp_cli
+          if ldd audio.cpp/build/bin/audiocpp_cli | grep -E "not found|libnccl"; then
+            echo "Unexpected missing library or libnccl linkage!"
+            exit 1
+          fi
+          tar -czf audiocpp-cli-linux-x86_64-cuda13.tar.gz -C audio.cpp/build/bin audiocpp_cli
+          ls -lh audiocpp-cli-linux-x86_64-cuda13.tar.gz
+
+      - name: Publish to colab-binaries release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: colab-binaries
+          name: Prebuilt Linux x86_64 Binaries (CUDA 13 / Google Colab)
+          files: |
+            audiocpp-cli-linux-x86_64-cuda13.tar.gz

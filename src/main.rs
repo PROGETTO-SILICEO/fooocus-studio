@@ -43,6 +43,10 @@ struct Cli {
     #[arg(long, default_value = "sd-cli")]
     sd_cli: PathBuf,
 
+    /// Optional path to audio.cpp audiocpp_cli binary for music & audio generation
+    #[arg(long)]
+    audio_cli: Option<PathBuf>,
+
     /// Directory containing SDXL and Wan model files
     #[arg(long, default_value = "./models")]
     models_dir: PathBuf,
@@ -89,12 +93,17 @@ struct HealthResponse {
     status: &'static str,
     version: &'static str,
     sd_cli_exists: bool,
+    audio_cli_exists: bool,
     image_ready: bool,
     realvis_ready: bool,
     flux3_ready: bool,
     video_ready: bool,
     vace_ready: bool,
     wan22_ready: bool,
+    sa3_music_ready: bool,
+    sa3_sfx_ready: bool,
+    acestep_ready: bool,
+    audio_ready: bool,
     gpu_broker_available: bool,
     llm_optimizer_configured: bool,
     models_ready: bool,
@@ -112,6 +121,11 @@ struct BatchJobRequest {
     count: u32,
 }
 
+#[derive(Deserialize)]
+struct MuxAudioRequest {
+    audio_job_id: Uuid,
+}
+
 #[derive(Serialize)]
 struct UploadResponse {
     id: Uuid,
@@ -123,8 +137,10 @@ struct UploadResponse {
 async fn main() {
     let cli = Cli::parse();
     let gpu_broker = cli.gpu_broker.filter(|p| !p.as_os_str().is_empty());
+    let audio_cli = cli.audio_cli.filter(|p| !p.as_os_str().is_empty());
     let cfg = AppConfig {
         sd_cli: cli.sd_cli,
+        audio_cli,
         models_dir: cli.models_dir,
         output_dir: cli.output_dir,
         ffmpeg_bin: cli.ffmpeg_bin,
@@ -167,6 +183,7 @@ async fn main() {
         .route("/api/jobs/batch", post(api_create_batch))
         .route("/api/jobs/:id", get(api_get_job).delete(api_delete_job))
         .route("/api/jobs/:id/cancel", post(api_cancel_job))
+        .route("/api/jobs/:id/mux-audio", post(api_mux_audio))
         .route("/api/outputs/:id/media", get(api_output_media))
         .route("/api/outputs/:id/thumb", get(api_output_thumb))
         .layer(TraceLayer::new_for_http())
@@ -259,6 +276,23 @@ async fn api_health(State(state): State<AppState>) -> Json<HealthResponse> {
             .models_dir
             .join("umt5-xxl-encoder-Q4_K_M.gguf")
             .is_file();
+    let audio_cli_exists = state.cfg.audio_cli.as_ref().is_some_and(|p| p.is_file());
+    let sa3_music_ready = state
+        .cfg
+        .models_dir
+        .join("stable-audio-3-small-music-q8_0.gguf")
+        .is_file();
+    let sa3_sfx_ready = state
+        .cfg
+        .models_dir
+        .join("stable-audio-3-small-sfx-q8_0.gguf")
+        .is_file();
+    let acestep_ready = state
+        .cfg
+        .models_dir
+        .join("ace-step-1.5-turbo-q8_0.gguf")
+        .is_file();
+    let audio_ready = audio_cli_exists && (sa3_music_ready || sa3_sfx_ready || acestep_ready);
     let gpu_broker_available = state.cfg.gpu_broker.as_ref().is_some_and(|p| p.is_file());
     let llm_optimizer_configured = state.optimizer.is_configured();
 
@@ -266,12 +300,17 @@ async fn api_health(State(state): State<AppState>) -> Json<HealthResponse> {
         status: "ok",
         version: env!("CARGO_PKG_VERSION"),
         sd_cli_exists,
+        audio_cli_exists,
         image_ready,
         realvis_ready,
         flux3_ready,
         video_ready,
         vace_ready,
         wan22_ready,
+        sa3_music_ready,
+        sa3_sfx_ready,
+        acestep_ready,
+        audio_ready,
         gpu_broker_available,
         llm_optimizer_configured,
         models_ready: image_ready && (video_ready || wan22_ready),
@@ -462,6 +501,20 @@ async fn api_cancel_job(
     }
 }
 
+async fn api_mux_audio(
+    State(state): State<AppState>,
+    AxumPath(raw_id): AxumPath<String>,
+    Json(req): Json<MuxAudioRequest>,
+) -> Response {
+    let Ok(video_id) = Uuid::parse_str(&raw_id) else {
+        return invalid_id_response("ID video non valido.");
+    };
+    match state.queue.mux_audio_into_video(video_id, req.audio_job_id).await {
+        Ok(record) => (StatusCode::CREATED, Json(record)).into_response(),
+        Err((status, error)) => (status, Json(ErrorBody { error })).into_response(),
+    }
+}
+
 async fn api_output_media(
     State(state): State<AppState>,
     AxumPath(raw_id): AxumPath<String>,
@@ -605,6 +658,7 @@ mod tests {
     #[test]
     fn parses_zero_arg_cli() {
         let cli = Cli::try_parse_from(["fooocus-studio"]).expect("zero-arg CLI should parse");
+        assert!(cli.audio_cli.is_none());
         assert!(cli.gpu_broker.is_none());
         assert!(cli.llama_cli.is_none());
         assert!(cli.llama_model.is_none());
