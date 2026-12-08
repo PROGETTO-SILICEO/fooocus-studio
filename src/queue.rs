@@ -59,6 +59,15 @@ pub const VIDEO_ENGINE_WAN22_5B: &str = "wan22_5b";
 pub const AUDIO_ENGINE_SA3_MUSIC: &str = "sa3_music";
 pub const AUDIO_ENGINE_SA3_SFX: &str = "sa3_sfx";
 pub const AUDIO_ENGINE_ACESTEP: &str = "acestep";
+pub const AUDIO_ENGINE_QWEN3_TTS: &str = "qwen3_tts";
+pub const AUDIO_ENGINE_KOKORO_TTS: &str = "kokoro_tts";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DialogueTurn {
+    pub speaker: String,
+    pub instruct: Option<String>,
+    pub text: String,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct JobRequest {
@@ -91,6 +100,12 @@ pub struct JobRequest {
     pub audio_engine: Option<String>,
     #[serde(default)]
     pub lyrics: Option<String>,
+    #[serde(default)]
+    pub tts_voice: Option<String>,
+    #[serde(default)]
+    pub tts_language: Option<String>,
+    #[serde(default)]
+    pub tts_pause_ms: Option<u32>,
 }
 
 fn default_style_id() -> String {
@@ -134,6 +149,12 @@ pub struct JobRecord {
     pub audio_engine: Option<String>,
     #[serde(default)]
     pub lyrics: Option<String>,
+    #[serde(default)]
+    pub tts_voice: Option<String>,
+    #[serde(default)]
+    pub tts_language: Option<String>,
+    #[serde(default)]
+    pub tts_pause_ms: Option<u32>,
     pub model_used: String,
     pub applied_flags: Vec<String>,
     pub progress_pct: u8,
@@ -180,6 +201,9 @@ pub struct ValidatedParams {
     pub video_engine: Option<String>,
     pub audio_engine: Option<String>,
     pub lyrics: Option<String>,
+    pub tts_voice: Option<String>,
+    pub tts_language: Option<String>,
+    pub tts_pause_ms: Option<u32>,
 }
 
 /// Computes `(num_segments, frames_per_segment, total_frames)` for video jobs.
@@ -353,6 +377,9 @@ pub fn validate_request(req: JobRequest) -> Result<ValidatedParams, String> {
                 video_engine: None,
                 audio_engine: None,
                 lyrics: None,
+                tts_voice: None,
+                tts_language: None,
+                tts_pause_ms: None,
             })
         }
         JobMode::Video => {
@@ -425,6 +452,9 @@ pub fn validate_request(req: JobRequest) -> Result<ValidatedParams, String> {
                 video_engine: Some(video_engine),
                 audio_engine: None,
                 lyrics: None,
+                tts_voice: None,
+                tts_language: None,
+                tts_pause_ms: None,
             })
         }
         JobMode::Audio => {
@@ -432,32 +462,53 @@ pub fn validate_request(req: JobRequest) -> Result<ValidatedParams, String> {
                 None | Some("") | Some(AUDIO_ENGINE_SA3_MUSIC) => AUDIO_ENGINE_SA3_MUSIC.to_string(),
                 Some(AUDIO_ENGINE_SA3_SFX) => AUDIO_ENGINE_SA3_SFX.to_string(),
                 Some(AUDIO_ENGINE_ACESTEP) => AUDIO_ENGINE_ACESTEP.to_string(),
+                Some(AUDIO_ENGINE_QWEN3_TTS) => AUDIO_ENGINE_QWEN3_TTS.to_string(),
+                Some(AUDIO_ENGINE_KOKORO_TTS) => AUDIO_ENGINE_KOKORO_TTS.to_string(),
                 Some(other) => {
                     return Err(format!(
-                        "Motore audio non supportato: '{other}'. Valori ammessi: {AUDIO_ENGINE_SA3_MUSIC}, {AUDIO_ENGINE_SA3_SFX}, {AUDIO_ENGINE_ACESTEP}."
+                        "Motore audio non supportato: '{other}'. Valori ammessi: {AUDIO_ENGINE_SA3_MUSIC}, {AUDIO_ENGINE_SA3_SFX}, {AUDIO_ENGINE_ACESTEP}, {AUDIO_ENGINE_QWEN3_TTS}, {AUDIO_ENGINE_KOKORO_TTS}."
                     ));
                 }
             };
-            let default_dur = if audio_engine == AUDIO_ENGINE_ACESTEP {
-                20
+            let is_tts = matches!(
+                audio_engine.as_str(),
+                AUDIO_ENGINE_QWEN3_TTS | AUDIO_ENGINE_KOKORO_TTS
+            );
+            let (duration_secs, lyrics, tts_voice, tts_language, tts_pause_ms) = if is_tts {
+                let lang = normalize_tts_language(req.tts_language.as_deref());
+                let voice = req
+                    .tts_voice
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|v| normalize_voice_for_engine(&audio_engine, v))
+                    .unwrap_or_else(|| default_voice_for_engine(&audio_engine, &lang).to_string());
+                let pause_ms = req.tts_pause_ms.unwrap_or(300).min(2000);
+                parse_dialogue_turns(&prompt, &audio_engine, &lang, Some(&voice))?;
+                (None, None, Some(voice), Some(lang), Some(pause_ms))
             } else {
-                15
-            };
-            let duration_secs = req.duration_secs.unwrap_or(default_dur);
-            if !(3..=120).contains(&duration_secs) {
-                return Err("La durata audio deve essere tra 3 e 120 secondi.".into());
-            }
-            let lyrics = req
-                .lyrics
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
-            if let Some(ref l) = lyrics {
-                if l.chars().count() > 4000 {
-                    return Err("Il testo (lyrics) supera il limite di 4000 caratteri.".into());
+                let default_dur = if audio_engine == AUDIO_ENGINE_ACESTEP {
+                    20
+                } else {
+                    15
+                };
+                let duration_secs = req.duration_secs.unwrap_or(default_dur);
+                if !(3..=120).contains(&duration_secs) {
+                    return Err("La durata audio deve essere tra 3 e 120 secondi.".into());
                 }
-            }
+                let lyrics = req
+                    .lyrics
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                if let Some(ref l) = lyrics {
+                    if l.chars().count() > 4000 {
+                        return Err("Il testo (lyrics) supera il limite di 4000 caratteri.".into());
+                    }
+                }
+                (Some(duration_secs), lyrics, None, None, None)
+            };
 
             Ok(ValidatedParams {
                 mode: JobMode::Audio,
@@ -473,7 +524,7 @@ pub fn validate_request(req: JobRequest) -> Result<ValidatedParams, String> {
                 seed,
                 video_frames: None,
                 fps: None,
-                duration_secs: Some(duration_secs),
+                duration_secs,
                 num_segments: None,
                 init_job_id: None,
                 checkpoint: None,
@@ -483,6 +534,9 @@ pub fn validate_request(req: JobRequest) -> Result<ValidatedParams, String> {
                 video_engine: None,
                 audio_engine: Some(audio_engine),
                 lyrics,
+                tts_voice,
+                tts_language,
+                tts_pause_ms,
             })
         }
     }
@@ -618,6 +672,9 @@ impl JobQueue {
             video_engine: p.video_engine,
             audio_engine: p.audio_engine,
             lyrics: p.lyrics,
+            tts_voice: p.tts_voice,
+            tts_language: p.tts_language,
+            tts_pause_ms: p.tts_pause_ms,
             model_used: "pending".to_string(),
             applied_flags: Vec::new(),
             progress_pct: 0,
@@ -977,6 +1034,9 @@ impl JobQueue {
             video_engine: video_job.video_engine,
             audio_engine: audio_job.audio_engine,
             lyrics: audio_job.lyrics,
+            tts_voice: audio_job.tts_voice,
+            tts_language: audio_job.tts_language,
+            tts_pause_ms: audio_job.tts_pause_ms,
             model_used: format!("{} + {}", video_job.model_used, audio_job.model_used),
             applied_flags: vec!["ffmpeg-audio-mux".to_string()],
             progress_pct: 100,
@@ -1082,7 +1142,10 @@ impl JobQueue {
         let has_broker = self.cfg.gpu_broker.as_ref().is_some_and(|p| p.is_file());
         if !has_broker {
             let needs_large_vram = !matches!(job.mode, JobMode::Audio)
-                || job.audio_engine.as_deref() == Some(AUDIO_ENGINE_ACESTEP);
+                || matches!(
+                    job.audio_engine.as_deref(),
+                    Some(AUDIO_ENGINE_ACESTEP | AUDIO_ENGINE_QWEN3_TTS)
+                );
             if needs_large_vram {
                 check_vram_headroom(hw.vram_total_mib, hw.vram_free_mib)
                     .map_err(JobExecError::Failed)?;
@@ -1648,6 +1711,8 @@ impl JobQueue {
         let (model_fname, need_mib) = match engine {
             AUDIO_ENGINE_SA3_SFX => ("stable-audio-3-small-sfx-q8_0.gguf", 2500_u64),
             AUDIO_ENGINE_ACESTEP => ("ace-step-1.5-turbo-q8_0.gguf", 7400_u64),
+            AUDIO_ENGINE_QWEN3_TTS => ("qwen3-tts-12hz-1.7b-customvoice-q8_0.gguf", 4200_u64),
+            AUDIO_ENGINE_KOKORO_TTS => ("kokoro-82m-multilingual-q8_0.gguf", 1500_u64),
             _ => ("stable-audio-3-small-music-q8_0.gguf", 2500_u64),
         };
         let model_path = self.cfg.models_dir.join(model_fname);
@@ -1659,9 +1724,145 @@ impl JobQueue {
         }
 
         let use_cuda = hw.vram_total_mib > 0;
-        let low_vram = hw.vram_total_mib > 0 && hw.vram_total_mib <= 10_240;
         let out_name = format!("{stem}.wav");
         let out_path = self.cfg.output_dir.join(&out_name);
+
+        if matches!(engine, AUDIO_ENGINE_QWEN3_TTS | AUDIO_ENGINE_KOKORO_TTS) {
+            let lang = normalize_tts_language(job.tts_language.as_deref());
+            let turns = parse_dialogue_turns(
+                &job.styled_prompt,
+                engine,
+                &lang,
+                job.tts_voice.as_deref(),
+            )
+            .map_err(JobExecError::Failed)?;
+            let pause_ms = job.tts_pause_ms.unwrap_or(300).min(2000);
+            let tmp_dir = self.cfg.output_dir.join(format!(".tts_tmp_{stem}"));
+            let turns_dir = tmp_dir.join("turns");
+            tokio::fs::create_dir_all(&turns_dir)
+                .await
+                .map_err(|e| JobExecError::Failed(format!("Creazione cartella TTS fallita: {e}")))?;
+
+            let req_path = tmp_dir.join("requests.json");
+            let seq_json = build_tts_request_sequence_json(engine, &turns, &lang, job.seed);
+            let seq_bytes = serde_json::to_vec_pretty(&seq_json).map_err(|e| {
+                JobExecError::Failed(format!("Serializzazione request-sequence fallita: {e}"))
+            })?;
+            if let Err(e) = tokio::fs::write(&req_path, &seq_bytes).await {
+                let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
+                return Err(JobExecError::Failed(format!(
+                    "Scrittura requests.json fallita: {e}"
+                )));
+            }
+
+            let family = if engine == AUDIO_ENGINE_QWEN3_TTS {
+                "qwen3_tts"
+            } else {
+                "kokoro_tts"
+            };
+            let backend = if use_cuda { "cuda" } else { "cpu" };
+            let args = vec![
+                "--task".into(),
+                "tts".into(),
+                "--family".into(),
+                family.into(),
+                "--model".into(),
+                model_path.to_string_lossy().into_owned(),
+                "--backend".into(),
+                backend.into(),
+                "--request-sequence".into(),
+                req_path.to_string_lossy().into_owned(),
+                "--out-dir".into(),
+                turns_dir.to_string_lossy().into_owned(),
+                "--metrics".into(),
+                "--log".into(),
+            ];
+            let applied_flags = vec![
+                format!("--family {family}"),
+                format!("--backend {backend}"),
+                format!("turns={}", turns.len()),
+                format!("lang={lang}"),
+                format!("pause={pause_ms}ms"),
+            ];
+            self.set_job_meta(
+                job.id,
+                model_fname.to_string(),
+                applied_flags,
+                format!("Sintesi parlato ({} battut{})", turns.len(), if turns.len() == 1 { "a" } else { "e" }),
+                10,
+            )
+            .await;
+
+            let run_res = self
+                .run_tool_segment(
+                    audio_cli,
+                    "audiocpp_cli",
+                    job.id,
+                    &args,
+                    &[],
+                    need_mib,
+                    Some("Parlato TTS"),
+                    10,
+                    85,
+                    cancel_rx,
+                    &[],
+                )
+                .await;
+            if let Err(err) = run_res {
+                let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
+                return Err(err);
+            }
+
+            let mut turn_paths = Vec::with_capacity(turns.len());
+            for idx in 0..turns.len() {
+                let p = turns_dir.join(format!("turn_{idx:03}.wav"));
+                if !p.is_file() {
+                    let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
+                    return Err(JobExecError::Failed(format!(
+                        "Battuta TTS mancante dopo sintesi: {:?}",
+                        p
+                    )));
+                }
+                turn_paths.push(p);
+            }
+
+            if turn_paths.len() == 1 {
+                if let Err(e) = tokio::fs::rename(&turn_paths[0], &out_path).await {
+                    if let Err(ce) = tokio::fs::copy(&turn_paths[0], &out_path).await {
+                        let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
+                        return Err(JobExecError::Failed(format!(
+                            "Salvataggio WAV TTS fallito: {e} / {ce}"
+                        )));
+                    }
+                }
+            } else {
+                {
+                    let mut st = self.state.lock().await;
+                    if let Some(j) = st.jobs.get_mut(&job.id) {
+                        j.phase = "Montaggio dialogo (ffmpeg)".into();
+                        j.progress_pct = 90;
+                    }
+                }
+                if let Err(e) =
+                    stitch_audio_turns_with_ffmpeg(&self.cfg.ffmpeg_bin, &turn_paths, pause_ms, &out_path)
+                        .await
+                {
+                    let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
+                    return Err(JobExecError::Failed(e));
+                }
+            }
+
+            let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
+            if !out_path.is_file() {
+                return Err(JobExecError::Failed(format!(
+                    "File audio finale non trovato: {:?}",
+                    out_path
+                )));
+            }
+            return Ok((out_name, None));
+        }
+
+        let low_vram = hw.vram_total_mib > 0 && hw.vram_total_mib <= 10_240;
         let (args, applied_flags) =
             build_audio_cli_args(&model_path, engine, job, use_cuda, low_vram, &out_path);
 
@@ -2051,6 +2252,403 @@ pub fn build_audio_cli_args(
         out_path.to_string_lossy().into_owned(),
     ]);
     (args, applied_flags)
+}
+
+const QWEN3_CUSTOM_VOICES: &[&str] = &[
+    "Ryan", "Serena", "Aiden", "Vivian", "Dylan", "Sohee", "Eric", "Ono_Anna", "Uncle_Fu",
+];
+
+pub fn normalize_tts_language(raw: Option<&str>) -> String {
+    match raw.map(str::trim).unwrap_or("it").to_lowercase().as_str() {
+        "" | "it" | "it-it" | "italian" | "italiano" => "it".to_string(),
+        "en" | "en-us" | "en-gb" | "english" | "inglese" => "en".to_string(),
+        "es" | "es-es" | "spanish" | "spagnolo" | "español" => "es".to_string(),
+        "fr" | "fr-fr" | "french" | "francese" => "fr".to_string(),
+        "de" | "de-de" | "german" | "tedesco" => "de".to_string(),
+        "pt" | "pt-br" | "portuguese" | "portoghese" => "pt".to_string(),
+        "ja" | "japanese" => "ja".to_string(),
+        "zh" | "chinese" => "zh".to_string(),
+        "ko" | "korean" => "ko".to_string(),
+        "ru" | "russian" => "ru".to_string(),
+        _ => "it".to_string(),
+    }
+}
+
+fn default_voice_for_engine(engine: &str, lang: &str) -> &'static str {
+    if engine == AUDIO_ENGINE_KOKORO_TTS {
+        match lang {
+            "en" => "af_heart",
+            "es" => "ef_dora",
+            "fr" => "ff_siwis",
+            "pt" => "pf_dora",
+            "ja" => "jf_alpha",
+            "zh" => "zf_xiaobei",
+            _ => "if_sara",
+        }
+    } else {
+        "Serena"
+    }
+}
+
+fn voice_palette_for_engine(engine: &str, lang: &str) -> &'static [&'static str] {
+    if engine == AUDIO_ENGINE_KOKORO_TTS {
+        match lang {
+            "en" => &["af_heart", "am_adam", "af_bella", "am_michael"],
+            "es" => &["em_alex", "ef_dora"],
+            "fr" => &["ff_siwis"],
+            "pt" => &["pm_alex", "pf_dora"],
+            "ja" => &["jm_kumo", "jf_alpha"],
+            "zh" => &["zm_yunjian", "zf_xiaobei"],
+            _ => &["im_nicola", "if_sara"],
+        }
+    } else {
+        QWEN3_CUSTOM_VOICES
+    }
+}
+
+fn normalize_voice_for_engine(engine: &str, raw: &str) -> String {
+    let trimmed = raw.trim();
+    if engine == AUDIO_ENGINE_QWEN3_TTS {
+        for &v in QWEN3_CUSTOM_VOICES {
+            if v.eq_ignore_ascii_case(trimmed) {
+                return v.to_string();
+            }
+        }
+        "Serena".to_string()
+    } else {
+        trimmed.to_lowercase()
+    }
+}
+
+fn is_known_voice_token(engine: &str, token: &str) -> bool {
+    let t = token.trim();
+    if engine == AUDIO_ENGINE_QWEN3_TTS {
+        QWEN3_CUSTOM_VOICES.iter().any(|v| v.eq_ignore_ascii_case(t))
+    } else {
+        let low = t.to_lowercase();
+        let prefixes = [
+            "af_", "am_", "bf_", "bm_", "ef_", "em_", "ff_", "hf_", "hm_", "if_", "im_", "jf_",
+            "jm_", "pf_", "pm_", "zf_", "zm_",
+        ];
+        prefixes.iter().any(|p| low.starts_with(p)) && low.len() > 3
+    }
+}
+
+fn is_plausible_speaker_label(label: &str) -> bool {
+    let t = label.trim();
+    if t.is_empty() || t.len() > 32 {
+        return false;
+    }
+    let words: Vec<&str> = t.split_whitespace().collect();
+    if words.is_empty() || words.len() > 3 {
+        return false;
+    }
+    if t.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    !matches!(t.to_lowercase().as_str(), "http" | "https" | "ftp" | "note" | "nota")
+        && t.chars()
+            .all(|c| c.is_alphanumeric() || c == ' ' || c == '_' || c == '-' || c == '.')
+}
+
+fn resolve_speaker_voice(
+    name_map: &mut HashMap<String, String>,
+    next_idx: &mut usize,
+    engine: &str,
+    palette: &[&str],
+    name: &str,
+) -> String {
+    let key = name.trim().to_lowercase();
+    if let Some(existing) = name_map.get(&key) {
+        return existing.clone();
+    }
+    let chosen = if is_known_voice_token(engine, name) {
+        normalize_voice_for_engine(engine, name)
+    } else {
+        let v = palette[*next_idx % palette.len()].to_string();
+        *next_idx += 1;
+        v
+    };
+    name_map.insert(key, chosen.clone());
+    chosen
+}
+
+pub fn parse_dialogue_turns(
+    script: &str,
+    engine: &str,
+    language: &str,
+    default_voice: Option<&str>,
+) -> Result<Vec<DialogueTurn>, String> {
+    let trimmed = script.trim();
+    if trimmed.is_empty() {
+        return Err("Inserisci un testo o un copione da pronunciare.".into());
+    }
+    if trimmed.chars().count() > 6000 {
+        return Err("Il testo/copione supera il limite di 6000 caratteri.".into());
+    }
+
+    let fallback_voice = default_voice
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|v| normalize_voice_for_engine(engine, v))
+        .unwrap_or_else(|| default_voice_for_engine(engine, language).to_string());
+    let palette = voice_palette_for_engine(engine, language);
+    let mut name_map: HashMap<String, String> = HashMap::new();
+    let mut next_idx = 0usize;
+
+    let mut turns: Vec<DialogueTurn> = Vec::new();
+    let mut saw_speaker_prefix = false;
+
+    for raw_line in trimmed.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+
+        if let Some(rest) = line.strip_prefix('[') {
+            if let Some(close_idx) = rest.find("]:") {
+                let header = rest[..close_idx].trim();
+                let body = rest[close_idx + 2..].trim();
+                if !body.is_empty() {
+                    saw_speaker_prefix = true;
+                    let parts: Vec<&str> = header
+                        .split('|')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    let (speaker, instruct) = match parts.as_slice() {
+                        [only] => (
+                            resolve_speaker_voice(&mut name_map, &mut next_idx, engine, palette, only),
+                            None,
+                        ),
+                        [first, second] => {
+                            if is_known_voice_token(engine, first) {
+                                (
+                                    normalize_voice_for_engine(engine, first),
+                                    Some((*second).to_string()),
+                                )
+                            } else if is_known_voice_token(engine, second) {
+                                let v = normalize_voice_for_engine(engine, second);
+                                name_map.insert(first.to_lowercase(), v.clone());
+                                (v, None)
+                            } else {
+                                (
+                                    resolve_speaker_voice(
+                                        &mut name_map,
+                                        &mut next_idx,
+                                        engine,
+                                        palette,
+                                        first,
+                                    ),
+                                    Some((*second).to_string()),
+                                )
+                            }
+                        }
+                        [name, voice, inst, ..] => {
+                            let v = if is_known_voice_token(engine, voice) {
+                                normalize_voice_for_engine(engine, voice)
+                            } else {
+                                resolve_speaker_voice(
+                                    &mut name_map,
+                                    &mut next_idx,
+                                    engine,
+                                    palette,
+                                    voice,
+                                )
+                            };
+                            name_map.insert(name.to_lowercase(), v.clone());
+                            (v, Some((*inst).to_string()))
+                        }
+                        [] => (fallback_voice.clone(), None),
+                    };
+                    turns.push(DialogueTurn {
+                        speaker,
+                        instruct: instruct.filter(|_| engine == AUDIO_ENGINE_QWEN3_TTS),
+                        text: body.to_string(),
+                    });
+                    continue;
+                }
+            }
+        }
+
+        if let Some(colon_idx) = line.find(':') {
+            if colon_idx > 0 && colon_idx <= 32 {
+                let label = line[..colon_idx].trim();
+                let body = line[colon_idx + 1..].trim();
+                if is_plausible_speaker_label(label) && !body.is_empty() {
+                    saw_speaker_prefix = true;
+                    let speaker =
+                        resolve_speaker_voice(&mut name_map, &mut next_idx, engine, palette, label);
+                    turns.push(DialogueTurn {
+                        speaker,
+                        instruct: None,
+                        text: body.to_string(),
+                    });
+                    continue;
+                }
+            }
+        }
+
+        if let Some(last) = turns.last_mut().filter(|_| !saw_speaker_prefix) {
+            last.text.push(' ');
+            last.text.push_str(line);
+        } else {
+            let speaker = turns
+                .last()
+                .map(|t| t.speaker.clone())
+                .unwrap_or_else(|| fallback_voice.clone());
+            turns.push(DialogueTurn {
+                speaker,
+                instruct: None,
+                text: line.to_string(),
+            });
+        }
+    }
+
+    if turns.is_empty() {
+        return Err("Nessuna battuta valida trovata nel testo.".into());
+    }
+    if turns.len() > 40 {
+        return Err("Il dialogo supera il limite massimo di 40 battute per job.".into());
+    }
+    Ok(turns)
+}
+
+fn qwen3_language_name(lang: &str) -> &'static str {
+    match lang {
+        "en" => "English",
+        "es" => "Spanish",
+        "fr" => "French",
+        "de" => "German",
+        "pt" => "Portuguese",
+        "ja" => "Japanese",
+        "zh" => "Chinese",
+        "ko" => "Korean",
+        "ru" => "Russian",
+        _ => "Italian",
+    }
+}
+
+fn kokoro_language_for_voice(voice_id: &str, fallback_lang: &str) -> String {
+    let low = voice_id.to_lowercase();
+    if low.starts_with("if_") || low.starts_with("im_") {
+        "it".into()
+    } else if low.starts_with("af_") || low.starts_with("am_") {
+        "en-us".into()
+    } else if low.starts_with("bf_") || low.starts_with("bm_") {
+        "en-gb".into()
+    } else if low.starts_with("ef_") || low.starts_with("em_") {
+        "es".into()
+    } else if low.starts_with("ff_") {
+        "fr".into()
+    } else if low.starts_with("pf_") || low.starts_with("pm_") {
+        "pt-br".into()
+    } else if low.starts_with("jf_") || low.starts_with("jm_") {
+        "ja".into()
+    } else if low.starts_with("zf_") || low.starts_with("zm_") {
+        "zh".into()
+    } else {
+        fallback_lang.to_string()
+    }
+}
+
+pub fn build_tts_request_sequence_json(
+    engine: &str,
+    turns: &[DialogueTurn],
+    language: &str,
+    base_seed: i64,
+) -> serde_json::Value {
+    let requests: Vec<serde_json::Value> = turns
+        .iter()
+        .enumerate()
+        .map(|(idx, turn)| {
+            let turn_seed = if base_seed < 0 {
+                1000 + idx as i64
+            } else {
+                base_seed.saturating_add(idx as i64)
+            };
+            if engine == AUDIO_ENGINE_KOKORO_TTS {
+                serde_json::json!({
+                    "id": format!("turn_{idx:03}"),
+                    "text": turn.text,
+                    "language": kokoro_language_for_voice(&turn.speaker, language),
+                    "voice_id": turn.speaker,
+                    "seed": turn_seed,
+                })
+            } else {
+                let mut obj = serde_json::Map::new();
+                obj.insert("id".into(), serde_json::json!(format!("turn_{idx:03}")));
+                obj.insert("text".into(), serde_json::json!(turn.text));
+                obj.insert(
+                    "language".into(),
+                    serde_json::json!(qwen3_language_name(language)),
+                );
+                obj.insert(
+                    "speaker".into(),
+                    serde_json::json!(normalize_voice_for_engine(AUDIO_ENGINE_QWEN3_TTS, &turn.speaker)),
+                );
+                if let Some(ref inst) = turn.instruct {
+                    let trimmed = inst.trim();
+                    if !trimmed.is_empty() {
+                        obj.insert("instruct".into(), serde_json::json!(trimmed));
+                    }
+                }
+                obj.insert("seed".into(), serde_json::json!(turn_seed));
+                serde_json::Value::Object(obj)
+            }
+        })
+        .collect();
+    serde_json::json!({ "requests": requests })
+}
+
+async fn stitch_audio_turns_with_ffmpeg(
+    ffmpeg_bin: &str,
+    turn_paths: &[PathBuf],
+    pause_ms: u32,
+    out_wav: &Path,
+) -> Result<(), String> {
+    let mut args: Vec<String> = vec!["-y".into()];
+    for p in turn_paths {
+        args.extend(["-i".into(), p.to_string_lossy().into_owned()]);
+    }
+
+    let n = turn_paths.len();
+    let pad_secs = format!("{:.3}", f64::from(pause_ms.min(2000)) / 1000.0);
+    let mut filter = String::new();
+    let mut concat_inputs = String::new();
+    for idx in 0..n {
+        if pause_ms > 0 && idx + 1 < n {
+            filter.push_str(&format!("[{idx}:a]apad=pad_dur={pad_secs}[a{idx}];"));
+        } else {
+            filter.push_str(&format!("[{idx}:a]acopy[a{idx}];"));
+        }
+        concat_inputs.push_str(&format!("[a{idx}]"));
+    }
+    filter.push_str(&format!("{concat_inputs}concat=n={n}:v=0:a=1[outa]"));
+
+    args.extend([
+        "-filter_complex".into(),
+        filter,
+        "-map".into(),
+        "[outa]".into(),
+        "-c:a".into(),
+        "pcm_s16le".into(),
+        out_wav.to_string_lossy().into_owned(),
+    ]);
+
+    let out = Command::new(ffmpeg_bin)
+        .args(&args)
+        .output()
+        .await
+        .map_err(|e| format!("Avvio ffmpeg cucitura dialogo fallito: {e}"))?;
+
+    if !out.status.success() || !out_wav.is_file() {
+        return Err(format!(
+            "Cucitura dialogo audio ffmpeg fallita: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2580,6 +3178,9 @@ mod tests {
             video_engine: None,
             audio_engine: None,
             lyrics: None,
+            tts_voice: None,
+            tts_language: None,
+            tts_pause_ms: None,
         }
     }
 
@@ -2672,6 +3273,9 @@ mod tests {
                 video_engine: None,
                 audio_engine: None,
                 lyrics: None,
+                tts_voice: None,
+                tts_language: None,
+                tts_pause_ms: None,
             });
             let v = ok_vid.unwrap_or_else(|e| panic!("failed for {w}x{h}: {e}"));
             assert_eq!(v.num_segments, Some(3));
@@ -2698,6 +3302,9 @@ mod tests {
             video_engine: Some(VIDEO_ENGINE_WAN22_5B.into()),
             audio_engine: None,
             lyrics: None,
+            tts_voice: None,
+            tts_language: None,
+            tts_pause_ms: None,
         })
         .unwrap();
         assert_eq!(ok_wan22.video_engine.as_deref(), Some(VIDEO_ENGINE_WAN22_5B));
@@ -2726,6 +3333,9 @@ mod tests {
             video_engine: Some(VIDEO_ENGINE_WAN22_5B.into()),
             audio_engine: None,
             lyrics: None,
+            tts_voice: None,
+            tts_language: None,
+            tts_pause_ms: None,
         });
         assert!(too_small_wan22.is_err());
 
@@ -2750,6 +3360,9 @@ mod tests {
             video_engine: Some("unknown_engine".into()),
             audio_engine: None,
             lyrics: None,
+            tts_voice: None,
+            tts_language: None,
+            tts_pause_ms: None,
         });
         assert!(bad_frames.is_err());
     }
@@ -2881,6 +3494,9 @@ mod tests {
             video_engine: Some(VIDEO_ENGINE_WAN21.into()),
             audio_engine: None,
             lyrics: None,
+            tts_voice: None,
+            tts_language: None,
+            tts_pause_ms: None,
             model_used: "pending".into(),
             applied_flags: vec![],
             progress_pct: 0,
@@ -3010,6 +3626,9 @@ mod tests {
             video_engine: None,
             audio_engine: None,
             lyrics: None,
+            tts_voice: None,
+            tts_language: None,
+            tts_pause_ms: None,
             model_used: "pending".into(),
             applied_flags: vec![],
             progress_pct: 0,
@@ -3083,6 +3702,9 @@ mod tests {
             video_engine: None,
             audio_engine: None,
             lyrics: Some("   ".into()),
+            tts_voice: None,
+            tts_language: None,
+            tts_pause_ms: None,
         })
         .expect("SA3 default audio request should validate");
         assert_eq!(sa3.audio_engine.as_deref(), Some(AUDIO_ENGINE_SA3_MUSIC));
@@ -3112,6 +3734,9 @@ mod tests {
             video_engine: None,
             audio_engine: Some(AUDIO_ENGINE_ACESTEP.into()),
             lyrics: Some("[verse]\nCanta con me".into()),
+            tts_voice: None,
+            tts_language: None,
+            tts_pause_ms: None,
         })
         .expect("ACE-Step audio request should validate");
         assert_eq!(ace.audio_engine.as_deref(), Some(AUDIO_ENGINE_ACESTEP));
@@ -3162,6 +3787,9 @@ mod tests {
             video_engine: None,
             audio_engine: ace.audio_engine.clone(),
             lyrics: ace.lyrics.clone(),
+            tts_voice: None,
+            tts_language: None,
+            tts_pause_ms: None,
             model_used: "pending".into(),
             applied_flags: vec![],
             progress_pct: 0,
@@ -3199,5 +3827,72 @@ mod tests {
         );
         assert!(sa_args.windows(2).any(|w| w == ["--family", "stable_audio"]));
         assert!(!sa_args.contains(&"--lyrics".into()));
+    }
+
+    #[test]
+    fn validates_and_builds_tts_dialogue_jobs() {
+        let script = "[Marco | ryan | entusiasta]: Ciao Sara, funziona davvero!\n[Sara | serena | sorpresa]: Incredibile sulla 2070!\nMarco: Sì, zero Python.";
+        let turns = parse_dialogue_turns(script, AUDIO_ENGINE_QWEN3_TTS, "it", Some("Serena")).unwrap();
+        assert_eq!(turns.len(), 3);
+        assert_eq!(turns[0].speaker, "Ryan");
+        assert_eq!(turns[0].instruct.as_deref(), Some("entusiasta"));
+        assert_eq!(turns[1].speaker, "Serena");
+        assert_eq!(turns[1].instruct.as_deref(), Some("sorpresa"));
+        assert_eq!(turns[2].speaker, "Ryan");
+        assert!(turns[2].instruct.is_none());
+
+        let seq = build_tts_request_sequence_json(AUDIO_ENGINE_QWEN3_TTS, &turns, "it", -1);
+        let arr = seq["requests"].as_array().unwrap();
+        assert_eq!(arr.len(), 3);
+        assert_eq!(arr[0]["id"], "turn_000");
+        assert_eq!(arr[0]["language"], "Italian");
+        assert_eq!(arr[0]["speaker"], "Ryan");
+        assert_eq!(arr[0]["instruct"], "entusiasta");
+        assert_eq!(arr[0]["seed"], 1000);
+
+        let auto_turns = parse_dialogue_turns(
+            "Luca: Buongiorno!\nGiulia: Ciao Luca, come stai?\nLuca: Alla grande!",
+            AUDIO_ENGINE_KOKORO_TTS,
+            "it",
+            None,
+        )
+        .unwrap();
+        assert_eq!(auto_turns.len(), 3);
+        assert_eq!(auto_turns[0].speaker, "im_nicola");
+        assert_eq!(auto_turns[1].speaker, "if_sara");
+        assert_eq!(auto_turns[2].speaker, "im_nicola");
+
+        let ko_seq = build_tts_request_sequence_json(AUDIO_ENGINE_KOKORO_TTS, &auto_turns, "it", 50);
+        assert_eq!(ko_seq["requests"][0]["voice_id"], "im_nicola");
+        assert_eq!(ko_seq["requests"][0]["language"], "it");
+        assert_eq!(ko_seq["requests"][1]["seed"], 51);
+
+        let plain = parse_dialogue_turns(
+            "Una prima riga.\nUna seconda riga continua.",
+            AUDIO_ENGINE_QWEN3_TTS,
+            "it",
+            Some("vivian"),
+        )
+        .unwrap();
+        assert_eq!(plain.len(), 1);
+        assert_eq!(plain[0].speaker, "Vivian");
+
+        let validated = validate_request(JobRequest {
+            mode: JobMode::Audio,
+            prompt: script.into(),
+            audio_engine: Some(AUDIO_ENGINE_QWEN3_TTS.into()),
+            tts_voice: Some("ryan".into()),
+            tts_language: Some("italiano".into()),
+            tts_pause_ms: Some(350),
+            ..sample_img_req(832, 1216, 2.0)
+        })
+        .unwrap();
+        assert!(validated.duration_secs.is_none());
+        assert_eq!(validated.tts_voice.as_deref(), Some("Ryan"));
+        assert_eq!(validated.tts_language.as_deref(), Some("it"));
+        assert_eq!(validated.tts_pause_ms, Some(350));
+
+        let too_many = (0..41).map(|i| format!("A: riga {i}")).collect::<Vec<_>>().join("\n");
+        assert!(parse_dialogue_turns(&too_many, AUDIO_ENGINE_KOKORO_TTS, "it", None).is_err());
     }
 }

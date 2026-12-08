@@ -250,6 +250,32 @@ const CURATED_MODELS: &[CatalogSpec] = &[
         recommended_cfg: None,
         default_weight: None,
     },
+    CatalogSpec {
+        id: "qwen3_tts_17b_customvoice_q8",
+        name: "Qwen3-TTS 1.7B CustomVoice (Parlato & Dialoghi 9 Voci · Q8_0)",
+        filename: "qwen3-tts-12hz-1.7b-customvoice-q8_0.gguf",
+        url: "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/Qwen3-TTS-12Hz-1.7B-CustomVoice-GGUF/qwen3-tts-12hz-1.7b-customvoice-q8_0.gguf",
+        size_bytes: 2_817_055_200,
+        kind: ModelKind::AudioEngine,
+        subdir: "",
+        description: "Parlato espressivo e conversazioni multi-voce in italiano/10 lingue con regia emotiva (--instruct), ~4x real-time su 8 GB VRAM.",
+        recommended_steps: None,
+        recommended_cfg: None,
+        default_weight: None,
+    },
+    CatalogSpec {
+        id: "kokoro_82m_multilingual_q8",
+        name: "Kokoro 82M Multilingual (TTS Leggero & Dialogo · Q8_0)",
+        filename: "kokoro-82m-multilingual-q8_0.gguf",
+        url: "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/Kokoro-82M-GGUF/kokoro-82m-multilingual-q8_0.gguf",
+        size_bytes: 932_617_696,
+        kind: ModelKind::AudioEngine,
+        subdir: "",
+        description: "Parlato veloce e ultra-leggero (<1.5 GB VRAM, 7-17x real-time) con voci IT if_sara/im_nicola (richiede libespeak-ng1 di sistema).",
+        recommended_steps: None,
+        recommended_cfg: None,
+        default_weight: None,
+    },
 ];
 
 /// Companion weights stored in `models_dir` that must not appear as image checkpoints.
@@ -726,7 +752,7 @@ mod tests {
 
     #[test]
     fn curated_catalog_has_valid_entries_and_subdirs() {
-        assert_eq!(CURATED_MODELS.len(), 16);
+        assert_eq!(CURATED_MODELS.len(), 18);
         for spec in CURATED_MODELS {
             assert!(spec.url.starts_with("https://huggingface.co/"));
             match spec.kind {

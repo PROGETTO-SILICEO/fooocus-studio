@@ -103,6 +103,8 @@ struct HealthResponse {
     sa3_music_ready: bool,
     sa3_sfx_ready: bool,
     acestep_ready: bool,
+    qwen3_tts_ready: bool,
+    kokoro_tts_ready: bool,
     audio_ready: bool,
     gpu_broker_available: bool,
     llm_optimizer_configured: bool,
@@ -292,7 +294,18 @@ async fn api_health(State(state): State<AppState>) -> Json<HealthResponse> {
         .models_dir
         .join("ace-step-1.5-turbo-q8_0.gguf")
         .is_file();
-    let audio_ready = audio_cli_exists && (sa3_music_ready || sa3_sfx_ready || acestep_ready);
+    let qwen3_tts_ready = state
+        .cfg
+        .models_dir
+        .join("qwen3-tts-12hz-1.7b-customvoice-q8_0.gguf")
+        .is_file();
+    let kokoro_tts_ready = state
+        .cfg
+        .models_dir
+        .join("kokoro-82m-multilingual-q8_0.gguf")
+        .is_file();
+    let audio_ready = audio_cli_exists
+        && (sa3_music_ready || sa3_sfx_ready || acestep_ready || qwen3_tts_ready || kokoro_tts_ready);
     let gpu_broker_available = state.cfg.gpu_broker.as_ref().is_some_and(|p| p.is_file());
     let llm_optimizer_configured = state.optimizer.is_configured();
 
@@ -310,6 +323,8 @@ async fn api_health(State(state): State<AppState>) -> Json<HealthResponse> {
         sa3_music_ready,
         sa3_sfx_ready,
         acestep_ready,
+        qwen3_tts_ready,
+        kokoro_tts_ready,
         audio_ready,
         gpu_broker_available,
         llm_optimizer_configured,
