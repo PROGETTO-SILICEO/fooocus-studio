@@ -949,7 +949,7 @@
               </select>
             </div>
           </div>
-          <div style="display:flex;align-items:flex-end;gap:8px;">
+          <div style="display:flex;align-items:flex-end;gap:6px;margin-bottom:8px;">
             <div style="flex:1;">
               <label class="sec-label" for="ttsPauseSelect"><span id="lblTtsPause">Pausa tra Battute</span></label>
               <select id="ttsPauseSelect">
@@ -960,6 +960,11 @@
               </select>
             </div>
             <button id="btnInsertDialogueExample" class="btn-secondary" type="button" style="white-space:nowrap;">Esempio Dialogo</button>
+            <button id="btnVoiceGuide" class="btn-secondary" type="button" style="white-space:nowrap;">📖 Guida Voce</button>
+          </div>
+          <div id="ttsToneChipsWrap">
+            <label class="sec-label"><span id="lblTtsToneChips">Toni Rapidi (Inserisci Regia)</span></label>
+            <div id="ttsToneChips" class="presets-row"></div>
           </div>
         </div>
         <div id="audioDurationWrap">
@@ -1113,6 +1118,19 @@
     </div>
   </div>
 
+  <div id="voiceGuideModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="voiceGuideTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <div id="voiceGuideTitle" style="font-size:15px;font-weight:700;">📖 Guida alla Regia Vocale (Qwen3-TTS &amp; Kokoro)</div>
+          <div id="voiceGuideSub" class="queue-meta" style="font-size:11px;">Come scrivere copioni e istruzioni di intonazione, ritmo e carattere</div>
+        </div>
+        <button id="btnCloseVoiceGuide" class="btn-secondary" type="button">Chiudi ✕</button>
+      </div>
+      <div id="voiceGuideBody" class="modal-body" style="font-size:12.5px;line-height:1.55;gap:12px;"></div>
+    </div>
+  </div>
+
   <div id="toast" class="toast"></div>
 
 <script>
@@ -1131,6 +1149,7 @@ const I18N = {
     promptPh: "Write your idea in any language (e.g. presenter on stage in evening gown) and click ✨ Optimize...",
     audioPromptPh: "Describe the music genre, mood, instruments or sound effect (e.g. cinematic orchestral score, emotional piano and strings, 110 BPM)...",
     ttsPromptPh: "Write speech or a multi-speaker dialogue:\n[Mark | Ryan | warm and excited]: Look what runs locally!\n[Sarah | Serena | surprised]: No Python at all?",
+    ttsPromptHint: "Ctrl+Enter to generate · ✨ Optimize writes [Name | Voice | EN directing] keeping spoken dialogue intact",
     promptHint: "Ctrl+Enter to generate · ✨ Optimize translates to EN & adds anatomical negative",
     lblCheckpoint: "Image Model",
     lblBatch: "Batch",
@@ -1141,7 +1160,25 @@ const I18N = {
     lblTtsVoice: "Default Voice",
     lblTtsLang: "Language",
     lblTtsPause: "Pause Between Turns",
+    lblTtsToneChips: "Quick Acting Directions (1-click)",
     btnDialogueEx: "Dialogue Example",
+    btnVoiceGuide: "📖 Voice Guide",
+    voiceGuideTitle: "📖 Voice Directing Guide (Qwen3-TTS & Kokoro)",
+    voiceGuideSub: "How to control emotion, pacing, intonation, and character in speech and multi-speaker dialogues",
+    voiceGuideHtml: `<div style="display:flex;flex-direction:column;gap:12px;">
+      <div><strong>1. Golden Rule:</strong> Keep spoken dialogue in your target language (Italian, English, Spanish…), and write the 3rd bracket slot (acting direction) in <strong>English</strong> for maximum expression on Qwen3-TTS.</div>
+      <div><strong>2. 4-Axis Directing Formula (10–25 words, avoid single words):</strong><br>
+      • <em>Emotion + intensity</em> (e.g. <code>quietly furious</code>, <code>warm and genuinely smiling</code>)<br>
+      • <em>Pacing</em> (e.g. <code>slow deliberate pace with brief pauses</code>, <code>rapid energetic delivery</code>)<br>
+      • <em>Intonation</em> (e.g. <code>rising inquisitive inflection</code>, <code>steady downward cadence</code>)<br>
+      • <em>Context</em> (e.g. <code>intimate audiobook narrator</code>, <code>late-night radio host</code>)</div>
+      <div><strong>3. Script Formats Supported:</strong><br>
+      • <code>[Mark | Ryan | warm, excited pace]: Hello!</code> (explicit voice + acting)<br>
+      • <code>Marco: Hello!</code> / <code>Sara: Hi!</code> (auto-assigns distinct voices per speaker)<br>
+      • Plain text uses the Default Voice dropdown.</div>
+      <div><strong>4. Punctuation as Sheet Music:</strong> Use <code>...</code> for hesitation, <code>—</code> for sudden turns, commas for breaths, <code>?</code>/<code>!</code> for pitch arcs, and adjust Pause Between Turns (<code>150–800 ms</code>).</div>
+      <div><strong>5. Quick Fixes:</strong> Never mix contradictory terms (<em>fast</em> + <em>slow</em>). Try 2–3 different seeds if a delivery sounds neutral, or click <strong>✨ Optimize Prompt</strong> to auto-direct plain text.</div>
+    </div>`,
     dialogueSample: "[Mark | Ryan | warm, excited tone]: Look what we got running locally with zero Python!\n[Sarah | Serena | surprised and curious]: Wait, images, video, music AND a full conversation on 8 GB VRAM?\n[Mark | Ryan | confident, smiling]: All locally in native C++ and Rust.",
     lblLyrics: "Song Lyrics (Vocal)",
     lyricsPh: "[Verse]\nWrite the lyrics to sing (Italian, English, Spanish, etc.)...\n[Chorus]\n...",
@@ -1228,6 +1265,7 @@ const I18N = {
     promptPh: "Scrivi anche in italiano (es. donna in abito da sera su un palco con microfono) e premi ✨ Ottimizza...",
     audioPromptPh: "Descrivi stile musicale, strumenti, atmosfera o effetto sonoro (es. italian pop ballad, warm acoustic guitar, soft piano, 95 BPM)...",
     ttsPromptPh: "Scrivi un testo o un copione multi-voce:\n[Marco | Ryan | entusiasta]: Hai visto cosa gira sulla 2070?\n[Sara | Serena | sorpresa]: Davvero tutto senza Python?",
+    ttsPromptHint: "Ctrl+Invio per generare · ✨ Ottimizza genera [Nome | Voce | regia EN] lasciando il parlato in italiano",
     promptHint: "Ctrl+Invio per generare · ✨ Ottimizza traduce in EN e imposta il negative",
     lblCheckpoint: "Modello Immagini",
     lblBatch: "Varianti",
@@ -1238,7 +1276,25 @@ const I18N = {
     lblTtsVoice: "Voce Predefinita",
     lblTtsLang: "Lingua",
     lblTtsPause: "Pausa tra Battute",
+    lblTtsToneChips: "Toni Rapidi (Inserisci Regia 1-clic)",
     btnDialogueEx: "Esempio Dialogo",
+    btnVoiceGuide: "📖 Guida Voce",
+    voiceGuideTitle: "📖 Guida alla Regia Vocale (Qwen3-TTS & Kokoro)",
+    voiceGuideSub: "Come dare intonazione, ritmo e carattere a monologhi e dialoghi multi-voce",
+    voiceGuideHtml: `<div style="display:flex;flex-direction:column;gap:12px;">
+      <div><strong>1. Regola d'Oro:</strong> Scrivi il testo da far pronunciare in <strong>Italiano</strong> (o nella tua lingua), ma scrivi la regia emotiva (il terzo campo tra parentesi quadre) in <strong>Inglese</strong>: Qwen3-TTS segue le sfumature molto meglio.</div>
+      <div><strong>2. Formula in 4 Assi (10–25 parole, evita parole singole):</strong><br>
+      • <em>Emozione + intensità</em> (es. <code>quietly furious and tense</code>, <code>warm and genuinely smiling</code>)<br>
+      • <em>Ritmo</em> (es. <code>slow deliberate pace with brief pauses</code>, <code>rapid energetic delivery</code>)<br>
+      • <em>Intonazione</em> (es. <code>rising inquisitive inflection</code>, <code>steady downward cadence</code>)<br>
+      • <em>Contesto</em> (es. <code>intimate audiobook narrator</code>, <code>late-night radio host</code>)</div>
+      <div><strong>3. Formati supportati nel prompt:</strong><br>
+      • <code>[Marco | Ryan | warm, excited pace]: Ciao!</code> (voce + regia esplicita)<br>
+      • <code>Marco: Ciao!</code> / <code>Sara: Eccomi!</code> (assegna voci distinte in automatico)<br>
+      • Testo libero usa la Voce Predefinita.</div>
+      <div><strong>4. Punteggiatura come Spartito:</strong> Usa <code>...</code> per esitazione/suspense, <code>—</code> per cambi di pensiero, virgole per i respiri, <code>?</code>/<code>!</code> per gli archi intonativi, e regola la Pausa tra Battute (<code>150–800 ms</code>).</div>
+      <div><strong>5. Trucchi rapidi:</strong> Non mescolare termini opposti (<em>fast</em> + <em>slow</em>). Se la prima prova è neutra prova 2–3 <em>seed</em> diversi, oppure premi <strong>✨ Ottimizza Prompt</strong> su un testo semplice per aggiungere la regia in automatico.</div>
+    </div>`,
     dialogueSample: "[Marco | Ryan | entusiasta e complice]: Hai visto cosa siamo riusciti a far girare sulla venti settanta?\n[Sara | Serena | sorpresa e incuriosita]: Davvero fa immagini, video, musica e persino noi due che parliamo senza Python?\n[Marco | Ryan | sorridente e soddisfatto]: Tutto in locale, in C++ e Rust.",
     lblLyrics: "Testo Canzone (Lyrics)",
     lyricsPh: "[Verse]\nScrivi il testo da cantare (italiano, inglese, spagnolo, ecc.)...\n[Chorus]\n...",
@@ -1325,6 +1381,7 @@ const I18N = {
     promptPh: "Escribe tu idea en español (ej. presentadora en escenario con vestido de noche) y pulsa ✨ Optimizar...",
     audioPromptPh: "Describe el estilo musical, instrumentos o efecto sonoro (ej. cinematic orchestral score, emotional piano, 110 BPM)...",
     ttsPromptPh: "Escribe voz o un diálogo multi-personaje:\n[Marcos | Ryan | entusiasta]: ¡Mira lo que funciona en local!\n[Sara | Serena | sorprendida]: ¿Todo sin Python?",
+    ttsPromptHint: "Ctrl+Enter para generar · ✨ Optimizar genera [Nombre | Voz | dirección EN] conservando el texto hablado",
     promptHint: "Ctrl+Enter para generar · ✨ Optimizar traduce a EN y añade filtros anatómicos",
     lblCheckpoint: "Modelo de Imagen",
     lblBatch: "Variantes",
@@ -1335,7 +1392,18 @@ const I18N = {
     lblTtsVoice: "Voz Predeterminada",
     lblTtsLang: "Idioma",
     lblTtsPause: "Pausa entre Turnos",
+    lblTtsToneChips: "Tonos Rápidos (Insertar Dirección)",
     btnDialogueEx: "Ejemplo Diálogo",
+    btnVoiceGuide: "📖 Guía de Voz",
+    voiceGuideTitle: "📖 Guía de Dirección Vocal (Qwen3-TTS y Kokoro)",
+    voiceGuideSub: "Cómo dirigir entonación, ritmo y carácter en monólogos y diálogos",
+    voiceGuideHtml: `<div style="display:flex;flex-direction:column;gap:12px;">
+      <div><strong>1. Regla de Oro:</strong> Deja el texto hablado en tu idioma (español, italiano, inglés…), pero escribe la dirección emocional entre corchetes en <strong>Inglés</strong> para Qwen3-TTS.</div>
+      <div><strong>2. Fórmula en 4 Ejes (10–25 palabras):</strong> Emoción+intensidad, ritmo (<em>slow deliberate pace</em>), entonación (<em>rising inflection</em>) y contexto (<em>radio host</em>, <em>audiobook narrator</em>).</div>
+      <div><strong>3. Formatos:</strong> <code>[Marcos | Ryan | dirección EN]: texto</code>, <code>Marcos: texto</code> (voces automáticas), o texto libre.</div>
+      <div><strong>4. Puntuación:</strong> Usa <code>...</code>, <code>—</code>, comas y <code>?</code>/<code>!</code> para guiar pausas y melodía, más la Pausa entre Turnos (<code>150–800 ms</code>).</div>
+      <div><strong>5. Consejo rápido:</strong> Prueba 2–3 seeds si suena neutro o usa <strong>✨ Optimizar Prompt</strong> para añadir dirección vocal automáticamente.</div>
+    </div>`,
     dialogueSample: "[Marcos | Ryan | tono cálido y entusiasta]: ¡Mira lo que logramos ejecutar en local sin nada de Python!\n[Sara | Serena | sorprendida y curiosa]: ¿De verdad genera imágenes, video, música y diálogos en 8 GB?\n[Marcos | Ryan | sonriente y seguro]: Todo en local con C++ y Rust.",
     lblLyrics: "Letra de la Canción (Lyrics)",
     lyricsPh: "[Verse]\nEscribe la letra para cantar (español, italiano, inglés, etc.)...\n[Chorus]\n...",
@@ -1494,7 +1562,7 @@ function applyLanguage(lang) {
   el("lblStrength").textContent = tr("lblStrength");
   el("btnOptimizePrompt").textContent = tr("optBtn");
   el("promptInput").placeholder = getAudioPromptPlaceholder();
-  el("promptHint").textContent = tr("promptHint");
+  el("promptHint").textContent = getActivePromptHint();
   el("lblCheckpoint").textContent = tr("lblCheckpoint");
   el("lblBatch").textContent = tr("lblBatch");
   el("lblVideoEngine").textContent = tr("lblVideoEngine");
@@ -1504,7 +1572,13 @@ function applyLanguage(lang) {
   el("lblTtsVoice").textContent = tr("lblTtsVoice");
   el("lblTtsLang").textContent = tr("lblTtsLang");
   el("lblTtsPause").textContent = tr("lblTtsPause");
+  el("lblTtsToneChips").textContent = tr("lblTtsToneChips");
   el("btnInsertDialogueExample").textContent = tr("btnDialogueEx");
+  el("btnVoiceGuide").textContent = tr("btnVoiceGuide");
+  el("voiceGuideTitle").textContent = tr("voiceGuideTitle");
+  el("voiceGuideSub").textContent = tr("voiceGuideSub");
+  el("btnCloseVoiceGuide").textContent = tr("closeBtn");
+  el("voiceGuideBody").innerHTML = tr("voiceGuideHtml");
   el("lblLyrics").textContent = tr("lblLyrics");
   el("lyricsInput").placeholder = tr("lyricsPh");
   el("lblPresets").textContent = tr("lblPresets");
@@ -1590,6 +1664,17 @@ const TTS_VOICES = {
   ]
 };
 
+const TTS_TONE_PRESETS = [
+  { label: "🎙️ Narratore caldo", dir: "intimate audiobook narrator, warm velvety timbre, slow unhurried pace with gentle emotional cadences" },
+  { label: "✨ Entusiasta", dir: "bright, genuinely excited and warm, energetic conversational pace with smiling upward inflections" },
+  { label: "🤫 Sussurrato / Suspense", dir: "hushed near-whisper, anxious breathless pace with brief tense pauses before key words" },
+  { label: "😏 Ironico", dir: "dry witty sarcastic tone, relaxed unhurried rhythm with playful slight upward inflection" },
+  { label: "😲 Sorpreso", dir: "genuinely astonished and curious, lively rising pitch inflection with quick natural intake" },
+  { label: "😠 Fermo / Teso", dir: "quietly furious, tight restrained vocal delivery, low steady pitch with cold deliberate pauses" },
+  { label: "🏛️ Autorevole", dir: "deep commanding authoritative delivery, steady downward cadence and crisp measured articulation" },
+  { label: "💭 Intimo / Malinconico", dir: "soft melancholic tone, reflective unhurried rhythm, gentle trailing breath on sentence endings" }
+];
+
 function isTtsAudioEngine(eng) {
   return eng === "qwen3_tts" || eng === "kokoro_tts";
 }
@@ -1597,6 +1682,43 @@ function isTtsAudioEngine(eng) {
 function getAudioPromptPlaceholder() {
   if (state.mode !== "audio") return tr("promptPh");
   return isTtsAudioEngine(state.audioEngine) ? tr("ttsPromptPh") : tr("audioPromptPh");
+}
+
+function getActivePromptHint() {
+  if (state.mode === "audio" && isTtsAudioEngine(state.audioEngine)) {
+    return tr("ttsPromptHint");
+  }
+  return tr("promptHint");
+}
+
+function insertActingTurnChip(dir) {
+  const voice = el("ttsVoiceSelect").value || "Serena";
+  const prefix = state.audioEngine === "kokoro_tts"
+    ? `[${voice}]: `
+    : `[Voce | ${voice} | ${dir}]: `;
+  const ta = el("promptInput");
+  const cur = ta.value;
+  ta.value = cur && !cur.endsWith("\n") ? `${cur}\n${prefix}` : `${cur}${prefix}`;
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+}
+
+function renderTtsToneChips() {
+  const wrap = el("ttsToneChipsWrap");
+  const row = el("ttsToneChips");
+  if (!wrap || !row) return;
+  wrap.style.display = state.audioEngine === "qwen3_tts" ? "block" : "none";
+  if (row.childElementCount === 0) {
+    TTS_TONE_PRESETS.forEach(p => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "preset-chip";
+      btn.textContent = p.label;
+      btn.title = p.dir;
+      btn.onclick = () => insertActingTurnChip(p.dir);
+      row.appendChild(btn);
+    });
+  }
 }
 
 function updateAudioEngineUI() {
@@ -1648,6 +1770,8 @@ function updateAudioEngineUI() {
   const dur = parseInt(el("audioDurationSelect").value, 10) || 15;
   el("audioDurationHint").textContent = `${dur}s stereo WAV · ${eng === "acestep" ? "48 kHz" : "44.1 kHz"}`;
   el("promptInput").placeholder = getAudioPromptPlaceholder();
+  el("promptHint").textContent = getActivePromptHint();
+  renderTtsToneChips();
 }
 
 function showToast(msg) {
@@ -1699,6 +1823,7 @@ function setMode(mode) {
     node.style.display = mode === "audio" ? "none" : "";
   });
   el("promptInput").placeholder = getAudioPromptPlaceholder();
+  el("promptHint").textContent = getActivePromptHint();
   updateImageControlsVisibility();
   updateAudioEngineUI();
   updateGenerateLabel();
@@ -2083,10 +2208,24 @@ async function optimizeCurrentPrompt() {
   btn.disabled = true;
   btn.textContent = tr("optBusy");
   try {
+    const reqMode = state.mode === "audio"
+      ? (isTtsAudioEngine(state.audioEngine) ? "tts" : "audio")
+      : state.mode;
+    const reqBody = {
+      prompt,
+      mode: reqMode,
+      style_id: state.styleId,
+    };
+    if (state.mode === "audio") {
+      reqBody.audio_engine = state.audioEngine;
+      if (isTtsAudioEngine(state.audioEngine)) {
+        reqBody.tts_voice = el("ttsVoiceSelect").value || "Serena";
+      }
+    }
     const res = await fetch("/api/prompt/optimize", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, mode: state.mode, style_id: state.styleId })
+      body: JSON.stringify(reqBody)
     });
     if (!res.ok) throw new Error("http");
     const data = await res.json();
@@ -2094,9 +2233,11 @@ async function optimizeCurrentPrompt() {
     if (data.negative_prompt) {
       el("negInput").value = data.negative_prompt;
     }
-    showToast(data.source === "llm" || data.source === "llm-cpu"
-      ? "Prompt optimized (LLM)"
-      : "LLM offline: prompt kept untouched, anatomical negative added");
+    showToast(data.source === "voice-director"
+      ? "Regia vocale applicata!"
+      : (data.source === "llm" || data.source === "llm-cpu"
+        ? "Prompt optimized (LLM)"
+        : "LLM offline: prompt kept untouched"));
   } catch (_) {
     showToast("Optimizer unreachable.");
   } finally {
@@ -2682,7 +2823,17 @@ async function init() {
   el("btnModelsModal").onclick = openModelsModal;
   el("btnCloseModelsModal").onclick = closeModelsModal;
   el("modelsModal").onclick = ev => { if (ev.target === el("modelsModal")) closeModelsModal(); };
-  document.addEventListener("keydown", ev => { if (ev.key === "Escape") closeModelsModal(); });
+  el("btnVoiceGuide").onclick = () => el("voiceGuideModal").classList.add("open");
+  el("btnCloseVoiceGuide").onclick = () => el("voiceGuideModal").classList.remove("open");
+  el("voiceGuideModal").onclick = ev => {
+    if (ev.target === el("voiceGuideModal")) el("voiceGuideModal").classList.remove("open");
+  };
+  document.addEventListener("keydown", ev => {
+    if (ev.key === "Escape") {
+      closeModelsModal();
+      el("voiceGuideModal").classList.remove("open");
+    }
+  });
 
   el("btnUploadPhoto").onclick = () => el("uploadInput").click();
   el("uploadInput").onchange = ev => {

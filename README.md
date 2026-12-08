@@ -23,6 +23,9 @@ A lightweight, **zero-Python** image and video generation studio inspired by Foo
 - **Dual Video Engines (2s – 20s Continuous Video):**
   - **`Wan 2.1 1.3B` (`T2V` + `VACE 1.3B` via `-M dgl`):** chains 33-frame blocks from **2s to 20s** (`512×320` or `640×384`) by locking frame 0 in `inactive` with `vace_mask[0] = 0` to avoid scene jump-cuts.
   - **`Wan 2.2 TI2V 5B` (`Wan2.2-TI2V-5B-Q4_K_M.gguf` + 16×16×4 `wan2.2_vae`):** high-fidelity 5B video engine supporting native Text-to-Video and Image-to-Video (`-M vid_gen -i`) at `480×832` / `832×480` within 8 GB VRAM.
+- **Zero-Python Music, SFX, Songs & Multi-Speaker Speech (`0xShug0/audio.cpp` + FFmpeg Mux):**
+  - **Music / SFX / Vocals:** `Stable Audio 3 Small` (instrumental & foley) + `ACE-Step 1.5 Turbo` (full songs with `--lyrics`), plus 1-click MP4 audio+video muxing from the stage.
+  - **Speech & Multi-Speaker Dialogue (`Qwen3-TTS 1.7B CustomVoice` & `Kokoro 82M Multilingual`):** single-session multi-character conversations with per-turn acting direction (`--instruct`) and FFmpeg pacing; see the [Voice Directing Guide](docs/VOICE_DIRECTING.md).
 - **1-Click Hugging Face Model Manager (`GET /api/models`, `POST /api/models/install`):** download checkpoints, both video engines, required VAEs/encoders (`sdxl_vae`, `umt5-xxl`, `wan_2.1_vae`, `wan2.2_vae`), and LoRAs directly from the browser UI with atomic `.part` downloads.
 - **Optional Perchance-Style Prompt Optimizer (`✨ Optimize Prompt`):** rewrites prompts in any language into clean English photography/cinema prompts with anatomical negatives via an OpenAI-compatible endpoint (`--llm-url`) or on-demand CPU `llama-cli` (`0 MiB` VRAM).
 - **Automatic Hardware Tuning (`GET /api/hardware`):**

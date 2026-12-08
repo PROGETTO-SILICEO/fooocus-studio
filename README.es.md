@@ -23,6 +23,9 @@ Diseñado y validado empíricamente para hardware modesto (**8 GB VRAM + 12 GB R
 - **Doble Motor de Video (`2s – 20s`):**
   - **`Wan 2.1 1.3B` (`Rápido · T2V + VACE DGL`):** encadena bloques de 33 frames de **2 a 20 segundos** (`512×320` o `640×384`) bloqueando el frame 0 sin cortes de escena.
   - **`Wan 2.2 TI2V 5B` (`Alta Calidad 5B · >= 480p`):** motor de 5B parámetros con `wan2.2_vae` 16×16×4 para T2V e I2V nativo (`480×832` / `832×480`) dentro de 8 GB VRAM.
+- **Música, SFX, Canciones y Diálogos Multi-Voz Cero Python (`0xShug0/audio.cpp` + FFmpeg Mux):**
+  - **Música / SFX / Voces:** `Stable Audio 3 Small` + `ACE-Step 1.5 Turbo` + unión MP4 en 1 clic.
+  - **Voz y Conversaciones (`Qwen3-TTS 1.7B CustomVoice` y `Kokoro 82M`):** guiones multi-personaje con dirección emocional por turno; consulta la [Guía de Dirección Vocal](docs/VOICE_DIRECTING.md).
 - **Gestor de Modelos 1-clic (Hugging Face):** descarga checkpoints, motores Wan 2.1 / 2.2, VAE/encoders base y LoRAs directamente desde la interfaz web.
 - **Optimizador de Prompts (`✨ Optimizar Prompt`):** traduce ideas en español o italiano a prompts en inglés con filtros anatómicos mediante `--llm-url` o `llama-cli` en CPU (`0 MiB` VRAM).
 - **Autoajuste de Hardware:** descarga capas a CPU en GPUs `<= 10 GB`, `--params-backend te=disk` con `<= 16 GB` RAM y corrección anti-banding para Turing `sm_75`.

@@ -35,6 +35,10 @@ pub struct OptimizeRequest {
     pub mode: String,
     #[serde(default = "default_style")]
     pub style_id: String,
+    #[serde(default)]
+    pub audio_engine: Option<String>,
+    #[serde(default)]
+    pub tts_voice: Option<String>,
 }
 
 fn default_mode() -> String {
@@ -115,13 +119,25 @@ pub fn parse_llm_json(raw: &str) -> Option<(String, String)> {
     None
 }
 
-/// Preserves the user's prompt untouched when no LLM is reachable and attaches clean anatomy filters.
+/// Preserves visual prompts untouched when no LLM is reachable, or applies deterministic
+/// 4-axis Voice Directing formatting for TTS scripts.
 pub fn offline_optimize(req: &OptimizeRequest) -> OptimizeResponse {
-    let is_video = req.mode.eq_ignore_ascii_case("video");
-    let default_neg = if is_video {
-        DEFAULT_VIDEO_NEGATIVE
-    } else {
-        DEFAULT_IMAGE_NEGATIVE
+    let mode_low = req.mode.trim().to_ascii_lowercase();
+    if mode_low == "tts" {
+        return OptimizeResponse {
+            prompt: direct_tts_script(
+                req.prompt.trim(),
+                req.audio_engine.as_deref(),
+                req.tts_voice.as_deref(),
+            ),
+            negative_prompt: String::new(),
+            source: "voice-director".to_string(),
+        };
+    }
+    let default_neg = match mode_low.as_str() {
+        "audio" => "",
+        "video" => DEFAULT_VIDEO_NEGATIVE,
+        _ => DEFAULT_IMAGE_NEGATIVE,
     };
     OptimizeResponse {
         prompt: req.prompt.trim().to_string(),
@@ -130,11 +146,200 @@ pub fn offline_optimize(req: &OptimizeRequest) -> OptimizeResponse {
     }
 }
 
-fn system_prompt_for_mode(is_video: bool) -> &'static str {
-    if is_video {
-        "You are an expert Wan 2.1 / Wan 2.2 video prompt translator and optimizer. Translate the user's idea into clear cinematic English (under 65 words) preserving every subject, gender, clothing, and place accurately, while adding smooth gentle motion, camera steadiness, and natural lighting. Reply ONLY with raw JSON: {\"prompt\":\"...\",\"negative_prompt\":\"...\"}."
+const FEMALE_NAMES: &[&str] = &[
+    "sara", "sarah", "anna", "elena", "giulia", "chiara", "sofia", "sophia", "laura", "marta",
+    "lucia", "paola", "silvia", "francesca", "beatrice", "federica", "alice", "aurora", "noemi",
+    "valentina", "veronica", "claudia", "miriam", "diana", "serena", "vivian", "sohee",
+    "ono_anna", "nova", "silicea", "mira", "narratrice",
+];
+
+fn is_likely_female_name(name: &str) -> bool {
+    let low = name.trim().to_ascii_lowercase();
+    if FEMALE_NAMES.contains(&low.as_str()) {
+        return true;
+    }
+    if matches!(
+        low.as_str(),
+        "luca" | "andrea" | "mattia" | "nicola" | "elìa" | "elia" | "eneas" | "enea" | "ryan"
+            | "aiden" | "dylan" | "eric" | "uncle_fu"
+    ) {
+        return false;
+    }
+    low.ends_with('a')
+}
+
+fn acting_direction_from_cues(cue_raw: &str, spoken_text: &str) -> String {
+    let cue = cue_raw.to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| cue.contains(w));
+
+    let is_whisper = has(&["sussurr", "piano", "sottovoce", "whisper", "hush", "susurr"]);
+    let is_worried = has(&[
+        "preoccupat", "teso", "tesa", "ansios", "paura", "spavent", "nervos", "worried",
+        "anxious", "tense", "suspense",
+    ]);
+    let is_surprised = has(&["sorpres", "stupit", "incredul", "meravigl", "surpris", "astonish"]);
+    let is_happy = has(&[
+        "entusiast", "felic", "gioios", "content", "sorrid", "alleg", "excited", "happy",
+        "smiling", "joy",
+    ]);
+    let is_angry = has(&[
+        "arrabbiat", "furios", "irritat", "sever", "rabbia", "angry", "furious", "hostile",
+    ]);
+    let is_ironic = has(&["ironic", "sarcastic", "divertit", "scherz", "irony", "witty", "playful"]);
+    let is_sad = has(&[
+        "trist", "malincon", "piang", "abbattut", "dolc", "sad", "melanchol", "heartbroken",
+    ]);
+    let is_authoritative = has(&["autorevol", "ferm", "comand", "serio", "seria", "authorit", "command"]);
+    let is_calm = has(&["calm", "tranquill", "rassicur", "narrat", "soave", "gentle", "warm"]);
+
+    if is_whisper && is_worried {
+        return "hushed tense near-whisper, anxious worried delivery, slow deliberate micro-pauses before key words".into();
+    }
+    if is_whisper {
+        return "hushed intimate whisper, low breathy voice, careful slow pacing with close-mic warmth".into();
+    }
+    if is_worried {
+        return "tense worried tone, strained anxious delivery, quick uneven rhythm with sharp rising inflection".into();
+    }
+    if is_surprised {
+        return "genuinely startled and curious, lifted bright pitch, lively rising inflection at clause endings".into();
+    }
+    if is_angry {
+        return "quietly furious and intense, tight restrained delivery, firm steady downward cadence".into();
+    }
+    if is_ironic {
+        return "dry witty ironic tone, relaxed unhurried rhythm with playful subtle upward inflection".into();
+    }
+    if is_happy {
+        return "bright warm smiling voice, genuinely enthusiastic energy, lively conversational pacing".into();
+    }
+    if is_sad {
+        return "soft melancholic tone, gentle trailing breath, slow unhurried pace with quiet emotional weight".into();
+    }
+    if is_authoritative {
+        return "deep commanding authoritative voice, steady unyielding downward cadence and crisp articulation".into();
+    }
+    if is_calm {
+        return "warm composed voice, unhurried reassuring pacing with gentle melodic cadence".into();
+    }
+
+    let trimmed = spoken_text.trim();
+    if trimmed.ends_with('?') {
+        "warm inquisitive conversational tone, natural pacing with clear rising inflection at the end".into()
+    } else if trimmed.ends_with('!') {
+        "energetic expressive delivery, bright warm tone with emphasized lively inflection".into()
+    } else if trimmed.contains("...") {
+        "reflective hesitant tone, measured slow pace with natural thoughtful pauses".into()
     } else {
-        "You are an expert SDXL photographic prompt translator and optimizer. Translate the user's idea into crisp natural English (under 65 words) preserving gender, clothing (e.g. woman in evening gown, man in tailored tuxedo), names, and scene accurately. Add realistic framing and studio/natural lighting. Reply ONLY with raw JSON: {\"prompt\":\"...\",\"negative_prompt\":\"...\"} including strong anatomy negative terms (extra limbs, deformed hands, bad anatomy)."
+        "natural warm conversational delivery, clear articulation and balanced steady cadence".into()
+    }
+}
+
+/// Formats free-form dialogue lines or monologues into `[Name | Voice | 4-axis EN direction]: spoken text`
+/// without translating or altering the user's spoken words.
+pub fn direct_tts_script(
+    input: &str,
+    audio_engine: Option<&str>,
+    default_voice: Option<&str>,
+) -> String {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let is_kokoro = audio_engine.is_some_and(|e| e.eq_ignore_ascii_case("kokoro_tts"));
+    let fallback_voice = default_voice
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(if is_kokoro { "if_sara" } else { "Serena" });
+
+    let female_palette: &[&str] = if is_kokoro {
+        &["if_sara"]
+    } else {
+        &["Serena", "Vivian", "Sohee", "Ono_Anna"]
+    };
+    let male_palette: &[&str] = if is_kokoro {
+        &["im_nicola"]
+    } else {
+        &["Ryan", "Aiden", "Eric", "Dylan", "Uncle_Fu"]
+    };
+    let mut voice_map: Vec<(String, String)> = Vec::new();
+    let mut f_idx = 0usize;
+    let mut m_idx = 0usize;
+    let mut lines_out: Vec<String> = Vec::new();
+
+    for raw in trimmed.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        // Keep already structured `[...]: ...` lines intact.
+        if line.starts_with('[') && line.contains("]:") {
+            lines_out.push(line.to_string());
+            continue;
+        }
+
+        let mut assigned_speaker: Option<(String, String, String)> = None;
+        if let Some(colon_idx) = line.find(':') {
+            if colon_idx > 0 && colon_idx <= 48 {
+                let left = line[..colon_idx].trim();
+                let spoken = line[colon_idx + 1..].trim();
+                let words: Vec<&str> = left.split_whitespace().collect();
+                let first_is_name = words
+                    .first()
+                    .is_some_and(|w| w.chars().any(char::is_alphabetic));
+                if !spoken.is_empty() && first_is_name && words.len() <= 5 {
+                    let char_name = words[0];
+                    let cue = if words.len() > 1 {
+                        words[1..].join(" ")
+                    } else {
+                        String::new()
+                    };
+                    let key = char_name.to_ascii_lowercase();
+                    let voice = if let Some((_, v)) = voice_map.iter().find(|(k, _)| k == &key) {
+                        v.clone()
+                    } else {
+                        let chosen = if is_likely_female_name(char_name) {
+                            let v = female_palette[f_idx % female_palette.len()];
+                            f_idx += 1;
+                            v.to_string()
+                        } else {
+                            let v = male_palette[m_idx % male_palette.len()];
+                            m_idx += 1;
+                            v.to_string()
+                        };
+                        voice_map.push((key, chosen.clone()));
+                        chosen
+                    };
+                    let dir = acting_direction_from_cues(&cue, spoken);
+                    assigned_speaker = Some((char_name.to_string(), voice, dir));
+                    let s = assigned_speaker.as_ref().expect("assigned");
+                    if is_kokoro {
+                        lines_out.push(format!("[{} | {}]: {}", s.0, s.1, spoken));
+                    } else {
+                        lines_out.push(format!("[{} | {} | {}]: {}", s.0, s.1, s.2, spoken));
+                    }
+                }
+            }
+        }
+        if assigned_speaker.is_none() {
+            if is_kokoro {
+                lines_out.push(format!("[{fallback_voice}]: {line}"));
+            } else {
+                let dir = acting_direction_from_cues("", line);
+                lines_out.push(format!("[Voce | {fallback_voice} | {dir}]: {line}"));
+            }
+        }
+    }
+
+    lines_out.join("\n")
+}
+
+fn system_prompt_for_mode(mode: &str) -> &'static str {
+    match mode {
+        "tts" => "You are a voice acting director. Rewrite each turn as [Character | Voice | short English acting direction]: exact original spoken words. Available voices: Ryan, Serena, Aiden, Vivian, Dylan, Sohee, Eric, Ono_Anna, Uncle_Fu. Keep every spoken line in its ORIGINAL language. Reply ONLY with valid JSON: {\"prompt\":\"...\",\"negative_prompt\":\"\"}.",
+        "audio" => "You are an expert music and sound effects prompt engineer for Stable Audio 3 and ACE-Step. Rewrite the user's idea into clear concise English tags covering genre, mood, instruments, vocal/instrumental style, and tempo (e.g. BPM). Reply ONLY with raw JSON: {\"prompt\":\"...\",\"negative_prompt\":\"\"}.",
+        "video" => "You are an expert Wan 2.1 / Wan 2.2 video prompt translator and optimizer. Translate the user's idea into clear cinematic English (under 65 words) preserving every subject, gender, clothing, and place accurately, while adding smooth gentle motion, camera steadiness, and natural lighting. Reply ONLY with raw JSON: {\"prompt\":\"...\",\"negative_prompt\":\"...\"}.",
+        _ => "You are an expert SDXL photographic prompt translator and optimizer. Translate the user's idea into crisp natural English (under 65 words) preserving gender, clothing (e.g. woman in evening gown, man in tailored tuxedo), names, and scene accurately. Add realistic framing and studio/natural lighting. Reply ONLY with raw JSON: {\"prompt\":\"...\",\"negative_prompt\":\"...\"} including strong anatomy negative terms (extra limbs, deformed hands, bad anatomy).",
     }
 }
 
@@ -143,7 +348,9 @@ async fn try_local_cpu_llama(
     model: &Path,
     sys_prompt: &str,
     user_msg: &str,
+    max_tokens: u32,
 ) -> Option<(String, String)> {
+    let max_tok_str = max_tokens.to_string();
     let mut cmd = Command::new(cli);
     cmd.args([
         "-m",
@@ -153,7 +360,7 @@ async fn try_local_cpu_llama(
         "-c",
         "1024",
         "-n",
-        "180",
+        &max_tok_str,
         "--temp",
         "0.3",
         "--reasoning-budget",
@@ -165,6 +372,7 @@ async fn try_local_cpu_llama(
         "-p",
         user_msg,
     ])
+    .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
     .kill_on_drop(true);
@@ -177,7 +385,7 @@ async fn try_local_cpu_llama(
         cmd.env("LD_LIBRARY_PATH", ld_val);
     }
 
-    let output = tokio::time::timeout(Duration::from_secs(45), cmd.output())
+    let output = tokio::time::timeout(Duration::from_secs(75), cmd.output())
         .await
         .ok()?
         .ok()?;
@@ -193,6 +401,7 @@ async fn try_http_llm(
     llm_model: &str,
     sys_prompt: &str,
     user_msg: &str,
+    max_tokens: u32,
 ) -> Option<(String, String)> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
@@ -205,7 +414,7 @@ async fn try_http_llm(
             { "role": "user", "content": user_msg }
         ],
         "temperature": 0.3,
-        "max_tokens": 260
+        "max_tokens": max_tokens
     });
 
     let resp = client.post(llm_url).json(&payload).send().await.ok()?;
@@ -223,38 +432,57 @@ pub async fn optimize_prompt(cfg: &OptimizerConfig, req: &OptimizeRequest) -> Op
         return offline_optimize(req);
     }
 
-    let is_video = req.mode.eq_ignore_ascii_case("video");
-    let baseline_neg = if is_video {
-        DEFAULT_VIDEO_NEGATIVE
-    } else {
-        DEFAULT_IMAGE_NEGATIVE
+    let mode_low = req.mode.trim().to_ascii_lowercase();
+    let is_audio_or_tts = matches!(mode_low.as_str(), "tts" | "audio");
+    let baseline_neg = match mode_low.as_str() {
+        "tts" | "audio" => "",
+        "video" => DEFAULT_VIDEO_NEGATIVE,
+        _ => DEFAULT_IMAGE_NEGATIVE,
     };
-    let sys_prompt = system_prompt_for_mode(is_video);
-    let user_msg = format!("Style: {}\nIdea: {}", req.style_id, trimmed);
+    let sys_prompt = system_prompt_for_mode(&mode_low);
+    let user_msg = if mode_low == "tts" {
+        format!("Dialogue:\n{trimmed}")
+    } else {
+        format!("Style: {}\nIdea: {}", req.style_id, trimmed)
+    };
+    let llama_max_tokens = if mode_low == "tts" { 320 } else { 180 };
+    let http_max_tokens = if mode_low == "tts" { 360 } else { 260 };
 
     if let (Some(cli), Some(model)) = (&cfg.llama_cli, &cfg.llama_model) {
         if cli.is_file() && model.is_file() {
             if let Some((opt_prompt, opt_neg)) =
-                try_local_cpu_llama(cli, model, sys_prompt, &user_msg).await
+                try_local_cpu_llama(cli, model, sys_prompt, &user_msg, llama_max_tokens).await
             {
-                return OptimizeResponse {
-                    prompt: opt_prompt,
-                    negative_prompt: merge_negative(&opt_neg, baseline_neg),
-                    source: "llm-cpu".to_string(),
-                };
+                if mode_low != "tts" || opt_prompt.contains("]:") {
+                    return OptimizeResponse {
+                        prompt: opt_prompt,
+                        negative_prompt: if is_audio_or_tts {
+                            String::new()
+                        } else {
+                            merge_negative(&opt_neg, baseline_neg)
+                        },
+                        source: "llm-cpu".to_string(),
+                    };
+                }
             }
         }
     }
 
     if !cfg.llm_url.trim().is_empty() {
         if let Some((opt_prompt, opt_neg)) =
-            try_http_llm(&cfg.llm_url, &cfg.llm_model, sys_prompt, &user_msg).await
+            try_http_llm(&cfg.llm_url, &cfg.llm_model, sys_prompt, &user_msg, http_max_tokens).await
         {
-            return OptimizeResponse {
-                prompt: opt_prompt,
-                negative_prompt: merge_negative(&opt_neg, baseline_neg),
-                source: "llm".to_string(),
-            };
+            if mode_low != "tts" || opt_prompt.contains("]:") {
+                return OptimizeResponse {
+                    prompt: opt_prompt,
+                    negative_prompt: if is_audio_or_tts {
+                        String::new()
+                    } else {
+                        merge_negative(&opt_neg, baseline_neg)
+                    },
+                    source: "llm".to_string(),
+                };
+            }
         }
     }
 
@@ -313,10 +541,57 @@ Exiting...
             prompt: original.into(),
             mode: "image".into(),
             style_id: "photoreal".into(),
+            audio_engine: None,
+            tts_voice: None,
         });
         assert_eq!(res.source, "offline");
         assert_eq!(res.prompt, original);
         assert!(res.negative_prompt.contains("extra limbs"));
+    }
+
+    #[test]
+    fn tts_and_audio_modes_skip_visual_negatives_and_use_voice_director_prompt() {
+        let tts_res = offline_optimize(&OptimizeRequest {
+            prompt: "Marco sussurra preoccupato: hai sentito quel rumore?\nSara risponde sorpresa: no, cosa era?".into(),
+            mode: "tts".into(),
+            style_id: "none".into(),
+            audio_engine: Some("qwen3_tts".into()),
+            tts_voice: Some("Ryan".into()),
+        });
+        assert_eq!(tts_res.source, "voice-director");
+        assert!(tts_res.negative_prompt.is_empty());
+        assert!(tts_res.prompt.contains("[Marco | Ryan |"));
+        assert!(tts_res.prompt.contains("whisper"));
+        assert!(tts_res.prompt.contains("]: hai sentito quel rumore?"));
+        assert!(tts_res.prompt.contains("[Sara | Serena |"));
+        assert!(tts_res.prompt.contains("startled"));
+        assert!(tts_res.prompt.contains("]: no, cosa era?"));
+        assert!(system_prompt_for_mode("tts").contains("voice acting director"));
+
+        let mono_res = direct_tts_script(
+            "Benvenuti nel nostro laboratorio locale.",
+            Some("qwen3_tts"),
+            Some("Vivian"),
+        );
+        assert!(mono_res.starts_with("[Voce | Vivian |"));
+        assert!(mono_res.ends_with("]: Benvenuti nel nostro laboratorio locale."));
+
+        let ko_res = direct_tts_script(
+            "Marco: Ciao Sara!\nSara: Tutto pronto!",
+            Some("kokoro_tts"),
+            Some("if_sara"),
+        );
+        assert!(ko_res.contains("[Marco | im_nicola]: Ciao Sara!"));
+        assert!(ko_res.contains("[Sara | if_sara]: Tutto pronto!"));
+
+        let audio_res = offline_optimize(&OptimizeRequest {
+            prompt: "jazz piano".into(),
+            mode: "audio".into(),
+            style_id: "none".into(),
+            audio_engine: Some("sa3_music".into()),
+            tts_voice: None,
+        });
+        assert!(audio_res.negative_prompt.is_empty());
     }
 
     #[tokio::test]
@@ -334,6 +609,8 @@ Exiting...
                 prompt: original.into(),
                 mode: "image".into(),
                 style_id: "photoreal".into(),
+                audio_engine: None,
+                tts_voice: None,
             },
         )
         .await;

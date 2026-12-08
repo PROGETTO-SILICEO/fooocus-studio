@@ -25,6 +25,9 @@ Progettato e validato empiricamente su hardware modesto: **8 GB VRAM** (es. NVID
 - **Doppio Motore Video (`2s – 20s`):**
   - **`Wan 2.1 1.3B` (`Veloce · T2V + VACE DGL`):** concatena blocchi da 33 frame da **2 a 20 secondi** (`512×320` o `640×384`) bloccando il frame 0 in `inactive` con `vace_mask[0] = 0` per evitare salti di scena.
   - **`Wan 2.2 TI2V 5B` (`Alta Qualità 5B · >= 480p`):** usa `Wan2.2-TI2V-5B-Q4_K_M.gguf` + VAE 16×16×4 `wan2.2_vae.safetensors` per T2V e I2V nativo (`-M vid_gen -i`) a `480×832` / `832×480` entro 8 GB VRAM.
+- **Musica, Effetti Sonori, Canzoni e Dialoghi Multi-Voce Zero-Python (`0xShug0/audio.cpp` + FFmpeg Mux):**
+  - **Musica / SFX / Cantato:** `Stable Audio 3 Small` (strumentale e foley) + `ACE-Step 1.5 Turbo` (canzoni con `--lyrics`), più unione Audio → Video in MP4 con 1 clic dallo stage.
+  - **Parlato & Conversazioni (`Qwen3-TTS 1.7B CustomVoice` e `Kokoro 82M Multilingual`):** copioni multi-personaggio in una sola sessione GPU con regia emotiva (`--instruct`) per singola battuta e pause naturali; vedi la [Guida alla Regia Vocale](docs/VOICE_DIRECTING.md).
 - **Gestore Modelli 1-clic da Hugging Face:** scarica checkpoint, motori video, file base (`sdxl_vae`, `umt5-xxl`, `wan_2.1_vae`, `wan2.2_vae`) e LoRA direttamente dalla UI con scrittura atomica `.part`.
 - **Ottimizzatore Prompt stile Perchance (`✨ Ottimizza Prompt`):** traduce idee in italiano/spagnolo verso prompt fotografici inglesi con negative anatomico tramite `--llm-url` oppure `llama-cli` on-demand su CPU (`0 MiB` VRAM).
 - **Profilazione hardware automatica (`GET /api/hardware`):** attiva `--offload-to-cpu --vae-tiling` su GPU `<= 10 GB`, `--params-backend te=disk` con RAM `<= 16 GB`, fix anti-banding su Turing `sm_75` (`GGML_CUDA_DISABLE_FUSION=1 --flash-attn off --conv-direct off`), e blocco sicurezza `< 480px` su `Wan 2.2 TI2V 5B`.
