@@ -7,7 +7,7 @@ use std::time::Instant;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::{mpsc, watch, Mutex, Notify};
 use uuid::Uuid;
@@ -56,11 +56,17 @@ pub struct LoraSelection {
 
 pub const VIDEO_ENGINE_WAN21: &str = "wan21";
 pub const VIDEO_ENGINE_WAN22_5B: &str = "wan22_5b";
+pub const VIDEO_ENGINE_TALKINGHEAD: &str = "talkinghead";
+pub const VIDEO_ENGINE_DITTO: &str = "ditto";
 pub const AUDIO_ENGINE_SA3_MUSIC: &str = "sa3_music";
 pub const AUDIO_ENGINE_SA3_SFX: &str = "sa3_sfx";
 pub const AUDIO_ENGINE_ACESTEP: &str = "acestep";
 pub const AUDIO_ENGINE_QWEN3_TTS: &str = "qwen3_tts";
 pub const AUDIO_ENGINE_KOKORO_TTS: &str = "kokoro_tts";
+
+pub fn is_talkinghead_video_engine(engine: &str) -> bool {
+    matches!(engine, VIDEO_ENGINE_TALKINGHEAD | VIDEO_ENGINE_DITTO)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DialogueTurn {
@@ -106,6 +112,10 @@ pub struct JobRequest {
     pub tts_language: Option<String>,
     #[serde(default)]
     pub tts_pause_ms: Option<u32>,
+    #[serde(default)]
+    pub audio_job_id: Option<Uuid>,
+    #[serde(default)]
+    pub audio_upload_id: Option<Uuid>,
 }
 
 fn default_style_id() -> String {
@@ -155,6 +165,10 @@ pub struct JobRecord {
     pub tts_language: Option<String>,
     #[serde(default)]
     pub tts_pause_ms: Option<u32>,
+    #[serde(default)]
+    pub audio_job_id: Option<Uuid>,
+    #[serde(default)]
+    pub audio_upload_id: Option<Uuid>,
     pub model_used: String,
     pub applied_flags: Vec<String>,
     pub progress_pct: u8,
@@ -204,6 +218,8 @@ pub struct ValidatedParams {
     pub tts_voice: Option<String>,
     pub tts_language: Option<String>,
     pub tts_pause_ms: Option<u32>,
+    pub audio_job_id: Option<Uuid>,
+    pub audio_upload_id: Option<Uuid>,
 }
 
 /// Computes `(num_segments, frames_per_segment, total_frames)` for video jobs.
@@ -251,9 +267,21 @@ pub fn compute_video_plan(
 
 /// Validates and normalizes incoming job creation parameters.
 pub fn validate_request(req: JobRequest) -> Result<ValidatedParams, String> {
-    let prompt = req.prompt.trim().to_string();
+    let raw_video_engine = req.video_engine.as_deref().map(str::trim);
+    let is_talkinghead =
+        req.mode == JobMode::Video && raw_video_engine.is_some_and(is_talkinghead_video_engine);
+
+    let mut prompt = req.prompt.trim().to_string();
     if prompt.is_empty() {
-        return Err("Il prompt non può essere vuoto.".to_string());
+        if is_talkinghead {
+            prompt = if raw_video_engine == Some(VIDEO_ENGINE_DITTO) {
+                "Talking Head (DITTO)".to_string()
+            } else {
+                "Talking Head (Ampixa)".to_string()
+            };
+        } else {
+            return Err("Il prompt non può essere vuoto.".to_string());
+        }
     }
     if prompt.chars().count() > 2000 {
         return Err("Il prompt supera il limite di 2000 caratteri.".to_string());
@@ -273,6 +301,9 @@ pub fn validate_request(req: JobRequest) -> Result<ValidatedParams, String> {
 
     if req.init_job_id.is_some() && req.init_upload_id.is_some() {
         return Err("Scegli una sola immagine iniziale (generata oppure caricata).".into());
+    }
+    if req.audio_job_id.is_some() && req.audio_upload_id.is_some() {
+        return Err("Scegli una sola sorgente audio (generata oppure caricata).".into());
     }
 
     let checkpoint = match req.checkpoint {
@@ -380,18 +411,69 @@ pub fn validate_request(req: JobRequest) -> Result<ValidatedParams, String> {
                 tts_voice: None,
                 tts_language: None,
                 tts_pause_ms: None,
+                audio_job_id: None,
+                audio_upload_id: None,
             })
         }
         JobMode::Video => {
             let video_engine = match req.video_engine.as_deref().map(str::trim) {
                 None | Some("") | Some(VIDEO_ENGINE_WAN21) => VIDEO_ENGINE_WAN21.to_string(),
                 Some(VIDEO_ENGINE_WAN22_5B) => VIDEO_ENGINE_WAN22_5B.to_string(),
+                Some(VIDEO_ENGINE_TALKINGHEAD) => VIDEO_ENGINE_TALKINGHEAD.to_string(),
+                Some(VIDEO_ENGINE_DITTO) => VIDEO_ENGINE_DITTO.to_string(),
                 Some(other) => {
                     return Err(format!(
-                        "Motore video non supportato: '{other}'. Valori ammessi: {VIDEO_ENGINE_WAN21}, {VIDEO_ENGINE_WAN22_5B}."
+                        "Motore video non supportato: '{other}'. Valori ammessi: {VIDEO_ENGINE_WAN21}, {VIDEO_ENGINE_WAN22_5B}, {VIDEO_ENGINE_TALKINGHEAD}, {VIDEO_ENGINE_DITTO}."
                     ));
                 }
             };
+
+            if is_talkinghead_video_engine(&video_engine) {
+                if req.init_job_id.is_none() && req.init_upload_id.is_none() {
+                    return Err(
+                        "Seleziona una foto dalla galleria o carica un ritratto per Talking Head / DITTO."
+                            .into(),
+                    );
+                }
+                if req.audio_job_id.is_none() && req.audio_upload_id.is_none() {
+                    return Err(
+                        "Seleziona un audio generato o carica un file audio (.wav/.mp3) per Talking Head / DITTO."
+                            .into(),
+                    );
+                }
+
+                return Ok(ValidatedParams {
+                    mode: JobMode::Video,
+                    prompt,
+                    negative_prompt: String::new(),
+                    styled_prompt,
+                    styled_negative: String::new(),
+                    style_id: "none".to_string(),
+                    width: 0,
+                    height: 0,
+                    steps: 0,
+                    cfg_scale: 0.0,
+                    seed,
+                    video_frames: None,
+                    fps: Some(25),
+                    duration_secs: None,
+                    num_segments: None,
+                    init_job_id: req.init_job_id,
+                    checkpoint: None,
+                    loras: Vec::new(),
+                    init_upload_id: req.init_upload_id,
+                    strength: None,
+                    video_engine: Some(video_engine),
+                    audio_engine: None,
+                    lyrics: None,
+                    tts_voice: None,
+                    tts_language: None,
+                    tts_pause_ms: None,
+                    audio_job_id: req.audio_job_id,
+                    audio_upload_id: req.audio_upload_id,
+                });
+            }
+
             let is_wan22 = video_engine == VIDEO_ENGINE_WAN22_5B;
 
             let width = req.width.unwrap_or(if is_wan22 { 832 } else { 512 });
@@ -455,6 +537,8 @@ pub fn validate_request(req: JobRequest) -> Result<ValidatedParams, String> {
                 tts_voice: None,
                 tts_language: None,
                 tts_pause_ms: None,
+                audio_job_id: None,
+                audio_upload_id: None,
             })
         }
         JobMode::Audio => {
@@ -537,6 +621,8 @@ pub fn validate_request(req: JobRequest) -> Result<ValidatedParams, String> {
                 tts_voice,
                 tts_language,
                 tts_pause_ms,
+                audio_job_id: None,
+                audio_upload_id: None,
             })
         }
     }
@@ -645,6 +731,20 @@ impl JobQueue {
                 return Err("Immagine caricata (init_upload_id) non trovata su disco.".to_string());
             }
         }
+        if let Some(audio_id) = p.audio_job_id {
+            let st = self.state.lock().await;
+            let Some(ref_audio) = st.jobs.get(&audio_id) else {
+                return Err("Audio di riferimento (audio_job_id) non trovato.".to_string());
+            };
+            if ref_audio.mode != JobMode::Audio || ref_audio.status != JobStatus::Completed {
+                return Err("Il job audio selezionato non è completato.".to_string());
+            }
+        }
+        if let Some(audio_upload_id) = p.audio_upload_id {
+            if self.resolve_audio_upload_path(audio_upload_id).is_none() {
+                return Err("File audio caricato (audio_upload_id) non trovato su disco.".to_string());
+            }
+        }
 
         Ok(JobRecord {
             id: Uuid::new_v4(),
@@ -675,6 +775,8 @@ impl JobQueue {
             tts_voice: p.tts_voice,
             tts_language: p.tts_language,
             tts_pause_ms: p.tts_pause_ms,
+            audio_job_id: p.audio_job_id,
+            audio_upload_id: p.audio_upload_id,
             model_used: "pending".to_string(),
             applied_flags: Vec::new(),
             progress_pct: 0,
@@ -838,6 +940,52 @@ impl JobQueue {
         let stem = id.hyphenated().to_string();
         for (ext, mime) in [("png", "image/png"), ("jpg", "image/jpeg"), ("webp", "image/webp")] {
             let p = self.cfg.output_dir.join(format!("upload_{stem}.{ext}"));
+            if p.is_file() {
+                return Some((p, mime));
+            }
+        }
+        None
+    }
+
+    pub async fn save_audio_upload(
+        &self,
+        bytes: &[u8],
+        filename_hint: Option<&str>,
+    ) -> Result<(Uuid, &'static str), String> {
+        const MAX_AUDIO_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
+        if bytes.is_empty() {
+            return Err("File audio vuoto.".to_string());
+        }
+        if bytes.len() > MAX_AUDIO_UPLOAD_BYTES {
+            return Err("File audio troppo grande (massimo 25 MB).".to_string());
+        }
+        let Some((ext, mime)) = detect_audio_ext(bytes, filename_hint) else {
+            return Err("Formato audio non supportato: usa WAV, MP3, OGG, FLAC o M4A.".to_string());
+        };
+        let id = Uuid::new_v4();
+        let path = self
+            .cfg
+            .output_dir
+            .join(format!("upload_audio_{}.{ext}", id.hyphenated()));
+        tokio::fs::write(&path, bytes)
+            .await
+            .map_err(|e| format!("Salvataggio audio fallito: {e}"))?;
+        Ok((id, mime))
+    }
+
+    pub fn resolve_audio_upload_path(&self, id: Uuid) -> Option<(PathBuf, &'static str)> {
+        let stem = id.hyphenated().to_string();
+        for (ext, mime) in [
+            ("wav", "audio/wav"),
+            ("mp3", "audio/mpeg"),
+            ("ogg", "audio/ogg"),
+            ("flac", "audio/flac"),
+            ("m4a", "audio/mp4"),
+        ] {
+            let p = self
+                .cfg
+                .output_dir
+                .join(format!("upload_audio_{stem}.{ext}"));
             if p.is_file() {
                 return Some((p, mime));
             }
@@ -1037,6 +1185,8 @@ impl JobQueue {
             tts_voice: audio_job.tts_voice,
             tts_language: audio_job.tts_language,
             tts_pause_ms: audio_job.tts_pause_ms,
+            audio_job_id: Some(audio_job.id),
+            audio_upload_id: None,
             model_used: format!("{} + {}", video_job.model_used, audio_job.model_used),
             applied_flags: vec!["ffmpeg-audio-mux".to_string()],
             progress_pct: 100,
@@ -1141,7 +1291,12 @@ impl JobQueue {
         let hw = detect_hardware().await;
         let has_broker = self.cfg.gpu_broker.as_ref().is_some_and(|p| p.is_file());
         if !has_broker {
-            let needs_large_vram = !matches!(job.mode, JobMode::Audio)
+            let is_talkinghead = matches!(job.mode, JobMode::Video)
+                && job
+                    .video_engine
+                    .as_deref()
+                    .is_some_and(is_talkinghead_video_engine);
+            let needs_large_vram = (!matches!(job.mode, JobMode::Audio) && !is_talkinghead)
                 || matches!(
                     job.audio_engine.as_deref(),
                     Some(AUDIO_ENGINE_ACESTEP | AUDIO_ENGINE_QWEN3_TTS)
@@ -1165,6 +1320,13 @@ impl JobQueue {
                 self.execute_image_job(job, &stem, &rec, cancel_rx).await
             }
             JobMode::Video => {
+                if job
+                    .video_engine
+                    .as_deref()
+                    .is_some_and(is_talkinghead_video_engine)
+                {
+                    return self.execute_talkinghead_job(job, &stem, &hw, cancel_rx).await;
+                }
                 if !self.cfg.sd_cli.is_file() {
                     return Err(JobExecError::Failed(format!(
                         "sd-cli non trovato in {:?}",
@@ -1685,6 +1847,227 @@ impl JobQueue {
         Ok((final_mp4_name, Some(thumb_name)))
     }
 
+    async fn execute_talkinghead_job(
+        &self,
+        job: &JobRecord,
+        stem: &str,
+        hw: &crate::hardware::HardwareSnapshot,
+        cancel_rx: &mut watch::Receiver<bool>,
+    ) -> Result<(String, Option<String>), JobExecError> {
+        let audio_cli = self
+            .cfg
+            .audio_cli
+            .as_ref()
+            .filter(|p| p.is_file())
+            .ok_or_else(|| {
+                JobExecError::Failed(
+                    "audiocpp_cli non configurato o non trovato (avvia con --audio-cli /percorso/audiocpp_cli)."
+                        .into(),
+                )
+            })?;
+
+        let engine = job
+            .video_engine
+            .as_deref()
+            .unwrap_or(VIDEO_ENGINE_TALKINGHEAD);
+        let is_ditto = engine == VIDEO_ENGINE_DITTO;
+        let model_fname = if is_ditto {
+            "ditto-f16.gguf"
+        } else {
+            "talkinghead-realtime-f16.gguf"
+        };
+        let model_path = self.cfg.models_dir.join(model_fname);
+        if !model_path.is_file() {
+            return Err(JobExecError::Failed(format!(
+                "Modello mancante in {:?}: {} (installalo dal Gestore Modelli).",
+                self.cfg.models_dir, model_fname
+            )));
+        }
+
+        let portrait_path = self
+            .resolve_init_source(job.init_job_id, job.init_upload_id, "Ritratto")
+            .await?
+            .ok_or_else(|| JobExecError::Failed("Ritratto di riferimento mancante.".into()))?;
+
+        let audio_path = if let Some(audio_id) = job.audio_job_id {
+            let (p, mime) = self.resolve_media_path(audio_id).await.ok_or_else(|| {
+                JobExecError::Failed("File audio sorgente non trovato su disco.".into())
+            })?;
+            if !mime.starts_with("audio/") {
+                return Err(JobExecError::Failed(
+                    "Il job sorgente selezionato non è un file audio.".into(),
+                ));
+            }
+            p
+        } else if let Some(upload_id) = job.audio_upload_id {
+            let (p, _) = self.resolve_audio_upload_path(upload_id).ok_or_else(|| {
+                JobExecError::Failed("File audio caricato non trovato su disco.".into())
+            })?;
+            p
+        } else {
+            return Err(JobExecError::Failed("Sorgente audio mancante.".into()));
+        };
+
+        let tmp_dir = self.cfg.output_dir.join(format!("th_tmp_{stem}"));
+        let frames_dir = tmp_dir.join("frames");
+        if let Err(e) = tokio::fs::create_dir_all(&frames_dir).await {
+            return Err(JobExecError::Failed(format!(
+                "Creazione directory temporanea Talking Head fallita: {e}"
+            )));
+        }
+
+        let input_wav = tmp_dir.join("input.wav");
+        if let Err(e) = normalize_audio_to_wav(&self.cfg.ffmpeg_bin, &audio_path, &input_wav).await {
+            let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
+            return Err(JobExecError::Failed(e));
+        }
+
+        let effective_portrait = if portrait_path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("webp"))
+        {
+            let conv = tmp_dir.join("portrait.png");
+            if let Err(e) = convert_to_png(&self.cfg.ffmpeg_bin, &portrait_path, &conv).await {
+                let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
+                return Err(JobExecError::Failed(e));
+            }
+            conv
+        } else {
+            portrait_path
+        };
+
+        let use_cuda = hw.vram_total_mib > 0;
+        let backend = if use_cuda { "cuda" } else { "cpu" };
+        if is_ditto && !use_cuda {
+            let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
+            return Err(JobExecError::Failed(
+                "DITTO TalkingHead richiede una GPU CUDA con cuDNN.".into(),
+            ));
+        }
+
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(1, 4))
+            .unwrap_or(4);
+        let cli_args = build_talkinghead_cli_args(
+            engine,
+            &model_path,
+            &input_wav,
+            &effective_portrait,
+            &frames_dir,
+            threads,
+            backend,
+        );
+        let envs = build_audio_cli_envs(audio_cli);
+        let need_mib = if is_ditto { 4000 } else { 2500 };
+        let label = if is_ditto {
+            "DITTO TalkingHead"
+        } else {
+            "Ampixa TalkingHead"
+        };
+
+        let mut applied_flags = vec![
+            format!("--family {}", if is_ditto { "ditto" } else { "talkinghead" }),
+            format!("--backend {backend}"),
+            format!("--threads {threads}"),
+        ];
+        if is_ditto {
+            applied_flags.push("renderer=cudnn (F16)".to_string());
+        }
+
+        self.set_job_meta(
+            job.id,
+            model_fname.to_string(),
+            applied_flags,
+            format!("{label} · preparazione"),
+            8,
+        )
+        .await;
+
+        let run_res = self
+            .run_tool_segment(
+                audio_cli,
+                "audiocpp_cli",
+                job.id,
+                &cli_args,
+                &envs,
+                need_mib,
+                Some(label),
+                10,
+                82,
+                cancel_rx,
+                &[],
+            )
+            .await;
+        if let Err(err) = run_res {
+            let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
+            return Err(err);
+        }
+
+        {
+            let mut st = self.state.lock().await;
+            if let Some(entry) = st.jobs.get_mut(&job.id) {
+                entry.progress_pct = 86;
+                entry.phase = format!("{label} · codifica MP4 + audio");
+            }
+        }
+
+        let (logged_w, logged_h, logged_fps) = {
+            let st = self.state.lock().await;
+            st.jobs
+                .get(&job.id)
+                .map(|j| (j.width, j.height, j.fps.unwrap_or(25)))
+                .unwrap_or((0, 0, 25))
+        };
+
+        let out_name = format!("{stem}.mp4");
+        let out_mp4 = self.cfg.output_dir.join(&out_name);
+        let (final_w, final_h, final_fps) = match encode_talkinghead_frames_to_mp4(
+            &self.cfg.ffmpeg_bin,
+            &frames_dir,
+            &input_wav,
+            &out_mp4,
+            logged_w,
+            logged_h,
+            logged_fps,
+        )
+        .await
+        {
+            Ok(dims) => dims,
+            Err(e) => {
+                let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
+                return Err(JobExecError::Failed(e));
+            }
+        };
+
+        {
+            let mut st = self.state.lock().await;
+            if let Some(entry) = st.jobs.get_mut(&job.id) {
+                entry.width = final_w;
+                entry.height = final_h;
+                entry.fps = Some(final_fps);
+                entry.progress_pct = 96;
+                entry.phase = "Estrazione miniatura".to_string();
+            }
+        }
+
+        let thumb_name = format!("{stem}_thumb.png");
+        let thumb_path = self.cfg.output_dir.join(&thumb_name);
+        let thumb_opt = match extract_video_frame(&self.cfg.ffmpeg_bin, &out_mp4, 0, &thumb_path).await {
+            Ok(()) => Some(thumb_name),
+            Err(_) => None,
+        };
+
+        let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
+        if !out_mp4.is_file() {
+            return Err(JobExecError::Failed(format!(
+                "File MP4 Talking Head atteso non trovato: {:?}",
+                out_mp4
+            )));
+        }
+        Ok((out_name, thumb_opt))
+    }
+
     async fn execute_audio_job(
         &self,
         job: &JobRecord,
@@ -2023,8 +2406,14 @@ impl JobQueue {
                             recent_lines.push_back(line.clone());
                             let (new_stage, local_pct, phase) = parse_sd_cli_progress(&line, stage.clone());
                             stage = new_stage;
+                            let th_dims = parse_talkinghead_rgb_output(&line);
                             let mut st = self.state.lock().await;
                             if let Some(entry) = st.jobs.get_mut(&job_id) {
+                                if let Some((w, h, fps)) = th_dims {
+                                    entry.width = w;
+                                    entry.height = h;
+                                    entry.fps = Some(fps);
+                                }
                                 if let Some(lp) = local_pct {
                                     let mapped = pct_start.saturating_add(((u16::from(lp) * span) / 100) as u8);
                                     if mapped > entry.progress_pct {
@@ -3152,6 +3541,385 @@ pub fn detect_image_ext(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     }
 }
 
+pub fn detect_audio_ext(bytes: &[u8], filename_hint: Option<&str>) -> Option<(&'static str, &'static str)> {
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+        return Some(("wav", "audio/wav"));
+    }
+    if bytes.starts_with(b"ID3")
+        || (bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0)
+    {
+        return Some(("mp3", "audio/mpeg"));
+    }
+    if bytes.starts_with(b"OggS") {
+        return Some(("ogg", "audio/ogg"));
+    }
+    if bytes.starts_with(b"fLaC") {
+        return Some(("flac", "audio/flac"));
+    }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        return Some(("m4a", "audio/mp4"));
+    }
+    if let Some(ext) = filename_hint.and_then(|n| n.rsplit_once('.').map(|(_, e)| e)) {
+        match ext.to_ascii_lowercase().as_str() {
+            "wav" => return Some(("wav", "audio/wav")),
+            "mp3" => return Some(("mp3", "audio/mpeg")),
+            "ogg" | "opus" => return Some(("ogg", "audio/ogg")),
+            "flac" => return Some(("flac", "audio/flac")),
+            "m4a" | "aac" => return Some(("m4a", "audio/mp4")),
+            _ => {}
+        }
+    }
+    None
+}
+
+pub fn build_talkinghead_cli_args(
+    engine: &str,
+    model_path: &Path,
+    audio_path: &Path,
+    portrait_path: &Path,
+    out_dir: &Path,
+    threads: usize,
+    backend: &str,
+) -> Vec<String> {
+    let is_ditto = engine == VIDEO_ENGINE_DITTO;
+    let family = if is_ditto { "ditto" } else { "talkinghead" };
+    let mut args = vec![
+        "--family".into(),
+        family.into(),
+        "--task".into(),
+        "gen".into(),
+        "--backend".into(),
+        backend.into(),
+        "--threads".into(),
+        threads.to_string(),
+        "--model".into(),
+        model_path.to_string_lossy().into_owned(),
+    ];
+    if is_ditto {
+        args.extend([
+            "--session-option".into(),
+            "ditto.exec_plan={\"renderer\":{\"impl\":\"cudnn\"}}".into(),
+        ]);
+    }
+    args.extend([
+        "--audio".into(),
+        audio_path.to_string_lossy().into_owned(),
+        "--request-option".into(),
+        format!("reference_image_file={}", portrait_path.to_string_lossy()),
+        "--out-dir".into(),
+        out_dir.to_string_lossy().into_owned(),
+        "--log".into(),
+    ]);
+    args
+}
+
+pub fn build_audio_cli_envs(audio_cli: &Path) -> Vec<(String, String)> {
+    let mut found_cudnn_lib = None;
+    let mut cur = audio_cli.parent();
+    for _ in 0..4 {
+        let Some(dir) = cur else {
+            break;
+        };
+        let candidate = dir.join("cudnn").join("lib");
+        if candidate.is_dir() {
+            found_cudnn_lib = Some(candidate);
+            break;
+        }
+        cur = dir.parent();
+    }
+    let Some(cudnn_lib) = found_cudnn_lib else {
+        return Vec::new();
+    };
+    let cudnn_str = cudnn_lib.to_string_lossy().into_owned();
+    let combined = match std::env::var("LD_LIBRARY_PATH") {
+        Ok(existing) if !existing.trim().is_empty() => format!("{cudnn_str}:{existing}"),
+        _ => cudnn_str,
+    };
+    vec![("LD_LIBRARY_PATH".to_string(), combined)]
+}
+
+pub fn parse_talkinghead_rgb_output(line: &str) -> Option<(u32, u32, u32)> {
+    let marker = "RGB output:";
+    let idx = line.find(marker)?;
+    let rest = line[idx + marker.len()..].trim();
+    let (dims_part, fps_part) = rest.split_once(',')?;
+    let (w_str, h_str) = dims_part.trim().split_once('x')?;
+    let w = w_str.trim().parse::<u32>().ok()?;
+    let h = h_str.trim().parse::<u32>().ok()?;
+    let fps_token = fps_part.split_whitespace().next()?;
+    let fps = fps_token.parse::<u32>().ok()?;
+    if w == 0 || h == 0 || fps == 0 {
+        return None;
+    }
+    Some((w, h, fps))
+}
+
+pub fn decode_hex(hex: &str) -> Result<Vec<u8>, String> {
+    let bytes = hex.as_bytes();
+    if !bytes.len().is_multiple_of(2) {
+        return Err("Payload esadecimale di lunghezza dispari.".into());
+    }
+    let hex_val = |b: u8| -> Result<u8, String> {
+        match b {
+            b'0'..=b'9' => Ok(b - b'0'),
+            b'a'..=b'f' => Ok(b - b'a' + 10),
+            b'A'..=b'F' => Ok(b - b'A' + 10),
+            _ => Err(format!("Carattere esadecimale non valido: {}", b as char)),
+        }
+    };
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks_exact(2) {
+        let hi = hex_val(pair[0])?;
+        let lo = hex_val(pair[1])?;
+        out.push((hi << 4) | lo);
+    }
+    Ok(out)
+}
+
+async fn normalize_audio_to_wav(ffmpeg_bin: &str, src: &Path, dst_wav: &Path) -> Result<(), String> {
+    let out = Command::new(ffmpeg_bin)
+        .args([
+            "-y",
+            "-i",
+            &src.to_string_lossy(),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "24000",
+            "-c:a",
+            "pcm_s16le",
+            &dst_wav.to_string_lossy(),
+        ])
+        .output()
+        .await
+        .map_err(|e| format!("Avvio ffmpeg normalizzazione audio fallito: {e}"))?;
+    if !out.status.success() || !dst_wav.is_file() {
+        return Err(format!(
+            "Normalizzazione WAV fallita: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    Ok(())
+}
+
+async fn convert_to_png(ffmpeg_bin: &str, src: &Path, dst_png: &Path) -> Result<(), String> {
+    let out = Command::new(ffmpeg_bin)
+        .args([
+            "-y",
+            "-i",
+            &src.to_string_lossy(),
+            "-frames:v",
+            "1",
+            &dst_png.to_string_lossy(),
+        ])
+        .output()
+        .await
+        .map_err(|e| format!("Avvio ffmpeg conversione ritratto fallito: {e}"))?;
+    if !out.status.success() || !dst_png.is_file() {
+        return Err(format!(
+            "Conversione ritratto in PNG fallita: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    Ok(())
+}
+
+fn collect_sorted_artifacts(dir: &Path, ext: &str) -> Result<Vec<PathBuf>, String> {
+    let entries = std::fs::read_dir(dir)
+        .map_err(|e| format!("Lettura directory frame fallita: {e}"))?;
+    let mut items: Vec<(usize, PathBuf)> = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("Errore lettura file frame: {e}"))?;
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some(ext) {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Some((_, idx_str)) = stem.rsplit_once('_') else {
+            continue;
+        };
+        if let Ok(idx) = idx_str.parse::<usize>() {
+            items.push((idx, path));
+        }
+    }
+    items.sort_by_key(|(idx, _)| *idx);
+    Ok(items.into_iter().map(|(_, p)| p).collect())
+}
+
+#[derive(Deserialize)]
+struct VideoArtifactMeta {
+    width: serde_json::Value,
+    height: serde_json::Value,
+    fps: serde_json::Value,
+    frames: serde_json::Value,
+    format: String,
+}
+
+#[derive(Deserialize)]
+struct VideoArtifactFile {
+    meta: VideoArtifactMeta,
+    payload_hex: String,
+}
+
+fn parse_json_u32(val: &serde_json::Value) -> Option<u32> {
+    val.as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .or_else(|| val.as_str().and_then(|s| s.trim().parse::<u32>().ok()))
+}
+
+async fn encode_talkinghead_frames_to_mp4(
+    ffmpeg_bin: &str,
+    frames_dir: &Path,
+    audio_wav: &Path,
+    out_mp4: &Path,
+    logged_w: u32,
+    logged_h: u32,
+    logged_fps: u32,
+) -> Result<(u32, u32, u32), String> {
+    let json_files = collect_sorted_artifacts(frames_dir, "json")?;
+    let rgb_files = if json_files.is_empty() {
+        collect_sorted_artifacts(frames_dir, "rgb")?
+    } else {
+        Vec::new()
+    };
+
+    if json_files.is_empty() && rgb_files.is_empty() {
+        return Err("Nessun frame video generato in output.".into());
+    }
+
+    let (width, height, fps) = if let Some(first_json) = json_files.first() {
+        let raw = tokio::fs::read_to_string(first_json)
+            .await
+            .map_err(|e| format!("Lettura primo artifact JSON fallita: {e}"))?;
+        let parsed: VideoArtifactFile = serde_json::from_str(&raw)
+            .map_err(|e| format!("Parsing artifact JSON DITTO fallito: {e}"))?;
+        if parsed.meta.format != "rgb24" {
+            return Err(format!("Formato artifact non supportato: {}", parsed.meta.format));
+        }
+        let w = parse_json_u32(&parsed.meta.width)
+            .ok_or_else(|| "Larghezza frame mancante nel JSON.".to_string())?;
+        let h = parse_json_u32(&parsed.meta.height)
+            .ok_or_else(|| "Altezza frame mancante nel JSON.".to_string())?;
+        let f = parse_json_u32(&parsed.meta.fps).unwrap_or(25).max(1);
+        (w, h, f)
+    } else {
+        if logged_w == 0 || logged_h == 0 {
+            return Err("Dimensioni output RGB24 non rilevate nei log di TalkingHead.".into());
+        }
+        (logged_w, logged_h, logged_fps.max(1))
+    };
+
+    let video_size = format!("{width}x{height}");
+    let fps_str = fps.to_string();
+    let mut child = Command::new(ffmpeg_bin)
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "rawvideo",
+            "-pixel_format",
+            "rgb24",
+            "-video_size",
+            &video_size,
+            "-framerate",
+            &fps_str,
+            "-i",
+            "pipe:0",
+            "-i",
+            &audio_wav.to_string_lossy(),
+            "-c:v",
+            "libx264",
+            "-crf",
+            "18",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            &out_mp4.to_string_lossy(),
+        ])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Avvio ffmpeg encoding Talking Head fallito: {e}"))?;
+
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "Impossibile aprire stdin di ffmpeg.".to_string())?;
+
+    let stream_res: Result<(), String> = if !json_files.is_empty() {
+        async {
+            for file in &json_files {
+                let raw = tokio::fs::read_to_string(file)
+                    .await
+                    .map_err(|e| format!("Lettura artifact {:?} fallita: {e}", file))?;
+                let parsed: VideoArtifactFile = serde_json::from_str(&raw)
+                    .map_err(|e| format!("Parsing JSON {:?} fallito: {e}", file))?;
+                let frame_count = parse_json_u32(&parsed.meta.frames).unwrap_or(1) as usize;
+                let payload = decode_hex(&parsed.payload_hex)?;
+                let expected = (width as usize) * (height as usize) * frame_count * 3;
+                if payload.len() != expected {
+                    return Err(format!(
+                        "Dimensione frame JSON incoerente ({} byte vs {expected} attesi).",
+                        payload.len()
+                    ));
+                }
+                stdin
+                    .write_all(&payload)
+                    .await
+                    .map_err(|e| format!("Scrittura frame su ffmpeg stdin fallita: {e}"))?;
+            }
+            Ok(())
+        }
+        .await
+    } else {
+        let expected = (width as usize) * (height as usize) * 3;
+        async {
+            for file in &rgb_files {
+                let payload = tokio::fs::read(file)
+                    .await
+                    .map_err(|e| format!("Lettura frame RGB {:?} fallita: {e}", file))?;
+                if payload.len() != expected {
+                    return Err(format!(
+                        "Dimensione frame RGB incoerente ({} byte vs {expected} attesi).",
+                        payload.len()
+                    ));
+                }
+                stdin
+                    .write_all(&payload)
+                    .await
+                    .map_err(|e| format!("Scrittura frame su ffmpeg stdin fallita: {e}"))?;
+            }
+            Ok(())
+        }
+        .await
+    };
+
+    drop(stdin);
+    let out = child
+        .wait_with_output()
+        .await
+        .map_err(|e| format!("Attesa termine ffmpeg fallita: {e}"))?;
+
+    stream_res?;
+    if !out.status.success() || !out_mp4.is_file() {
+        return Err(format!(
+            "Codifica MP4 Talking Head fallita: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    Ok((width, height, fps))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3181,6 +3949,8 @@ mod tests {
             tts_voice: None,
             tts_language: None,
             tts_pause_ms: None,
+            audio_job_id: None,
+            audio_upload_id: None,
         }
     }
 
@@ -3276,6 +4046,8 @@ mod tests {
                 tts_voice: None,
                 tts_language: None,
                 tts_pause_ms: None,
+                audio_job_id: None,
+                audio_upload_id: None,
             });
             let v = ok_vid.unwrap_or_else(|e| panic!("failed for {w}x{h}: {e}"));
             assert_eq!(v.num_segments, Some(3));
@@ -3305,6 +4077,8 @@ mod tests {
             tts_voice: None,
             tts_language: None,
             tts_pause_ms: None,
+            audio_job_id: None,
+            audio_upload_id: None,
         })
         .unwrap();
         assert_eq!(ok_wan22.video_engine.as_deref(), Some(VIDEO_ENGINE_WAN22_5B));
@@ -3336,6 +4110,8 @@ mod tests {
             tts_voice: None,
             tts_language: None,
             tts_pause_ms: None,
+            audio_job_id: None,
+            audio_upload_id: None,
         });
         assert!(too_small_wan22.is_err());
 
@@ -3363,6 +4139,8 @@ mod tests {
             tts_voice: None,
             tts_language: None,
             tts_pause_ms: None,
+            audio_job_id: None,
+            audio_upload_id: None,
         });
         assert!(bad_frames.is_err());
     }
@@ -3497,6 +4275,8 @@ mod tests {
             tts_voice: None,
             tts_language: None,
             tts_pause_ms: None,
+            audio_job_id: None,
+            audio_upload_id: None,
             model_used: "pending".into(),
             applied_flags: vec![],
             progress_pct: 0,
@@ -3629,6 +4409,8 @@ mod tests {
             tts_voice: None,
             tts_language: None,
             tts_pause_ms: None,
+            audio_job_id: None,
+            audio_upload_id: None,
             model_used: "pending".into(),
             applied_flags: vec![],
             progress_pct: 0,
@@ -3705,6 +4487,8 @@ mod tests {
             tts_voice: None,
             tts_language: None,
             tts_pause_ms: None,
+            audio_job_id: None,
+            audio_upload_id: None,
         })
         .expect("SA3 default audio request should validate");
         assert_eq!(sa3.audio_engine.as_deref(), Some(AUDIO_ENGINE_SA3_MUSIC));
@@ -3737,6 +4521,8 @@ mod tests {
             tts_voice: None,
             tts_language: None,
             tts_pause_ms: None,
+            audio_job_id: None,
+            audio_upload_id: None,
         })
         .expect("ACE-Step audio request should validate");
         assert_eq!(ace.audio_engine.as_deref(), Some(AUDIO_ENGINE_ACESTEP));
@@ -3790,6 +4576,8 @@ mod tests {
             tts_voice: None,
             tts_language: None,
             tts_pause_ms: None,
+            audio_job_id: None,
+            audio_upload_id: None,
             model_used: "pending".into(),
             applied_flags: vec![],
             progress_pct: 0,
@@ -3894,5 +4682,118 @@ mod tests {
 
         let too_many = (0..41).map(|i| format!("A: riga {i}")).collect::<Vec<_>>().join("\n");
         assert!(parse_dialogue_turns(&too_many, AUDIO_ENGINE_KOKORO_TTS, "it", None).is_err());
+    }
+
+    #[test]
+    fn validate_talkinghead_and_ditto_requests() {
+        let portrait_id = Uuid::new_v4();
+        let audio_id = Uuid::new_v4();
+        let upload_audio_id = Uuid::new_v4();
+
+        assert!(validate_request(JobRequest {
+            mode: JobMode::Video,
+            prompt: "".into(),
+            video_engine: Some(VIDEO_ENGINE_TALKINGHEAD.into()),
+            audio_job_id: Some(audio_id),
+            ..sample_img_req(832, 1216, 2.0)
+        })
+        .is_err());
+
+        assert!(validate_request(JobRequest {
+            mode: JobMode::Video,
+            prompt: "".into(),
+            video_engine: Some(VIDEO_ENGINE_DITTO.into()),
+            init_job_id: Some(portrait_id),
+            ..sample_img_req(832, 1216, 2.0)
+        })
+        .is_err());
+
+        assert!(validate_request(JobRequest {
+            mode: JobMode::Video,
+            prompt: "".into(),
+            video_engine: Some(VIDEO_ENGINE_DITTO.into()),
+            init_job_id: Some(portrait_id),
+            audio_job_id: Some(audio_id),
+            audio_upload_id: Some(upload_audio_id),
+            ..sample_img_req(832, 1216, 2.0)
+        })
+        .is_err());
+
+        let th = validate_request(JobRequest {
+            mode: JobMode::Video,
+            prompt: "   ".into(),
+            video_engine: Some(VIDEO_ENGINE_TALKINGHEAD.into()),
+            init_job_id: Some(portrait_id),
+            audio_upload_id: Some(upload_audio_id),
+            ..sample_img_req(832, 1216, 2.0)
+        })
+        .unwrap();
+        assert_eq!(th.prompt, "Talking Head (Ampixa)");
+        assert_eq!(th.video_engine.as_deref(), Some(VIDEO_ENGINE_TALKINGHEAD));
+        assert_eq!(th.audio_upload_id, Some(upload_audio_id));
+        assert_eq!(th.fps, Some(25));
+
+        let ditto = validate_request(JobRequest {
+            mode: JobMode::Video,
+            prompt: "Presentazione Serena".into(),
+            video_engine: Some(VIDEO_ENGINE_DITTO.into()),
+            init_upload_id: Some(portrait_id),
+            audio_job_id: Some(audio_id),
+            ..sample_img_req(832, 1216, 2.0)
+        })
+        .unwrap();
+        assert_eq!(ditto.prompt, "Presentazione Serena");
+        assert_eq!(ditto.video_engine.as_deref(), Some(VIDEO_ENGINE_DITTO));
+        assert_eq!(ditto.init_upload_id, Some(portrait_id));
+        assert_eq!(ditto.audio_job_id, Some(audio_id));
+    }
+
+    #[test]
+    fn build_talkinghead_cli_args_for_both_engines() {
+        let th_args = build_talkinghead_cli_args(
+            VIDEO_ENGINE_TALKINGHEAD,
+            Path::new("/m/talkinghead-realtime-f16.gguf"),
+            Path::new("/tmp/a.wav"),
+            Path::new("/tmp/p.png"),
+            Path::new("/tmp/frames"),
+            4,
+            "cuda",
+        );
+        assert!(th_args.windows(2).any(|w| w == ["--family", "talkinghead"]));
+        assert!(!th_args.iter().any(|a| a.contains("ditto.exec_plan")));
+        assert!(th_args
+            .windows(2)
+            .any(|w| w == ["--request-option", "reference_image_file=/tmp/p.png"]));
+
+        let ditto_args = build_talkinghead_cli_args(
+            VIDEO_ENGINE_DITTO,
+            Path::new("/m/ditto-f16.gguf"),
+            Path::new("/tmp/a.wav"),
+            Path::new("/tmp/p.png"),
+            Path::new("/tmp/frames"),
+            4,
+            "cuda",
+        );
+        assert!(ditto_args.windows(2).any(|w| w == ["--family", "ditto"]));
+        assert!(ditto_args
+            .windows(2)
+            .any(|w| w == ["--session-option", "ditto.exec_plan={\"renderer\":{\"impl\":\"cudnn\"}}"]));
+    }
+
+    #[test]
+    fn parse_talkinghead_rgb_output_extracts_dims_and_fps() {
+        assert_eq!(
+            parse_talkinghead_rgb_output("[info][talkinghead] RGB output: 832x1216, 25 fps"),
+            Some((832, 1216, 25))
+        );
+        assert_eq!(parse_talkinghead_rgb_output("unrelated log line"), None);
+        assert_eq!(parse_talkinghead_rgb_output("RGB output: 0x1216, 25 fps"), None);
+    }
+
+    #[test]
+    fn decode_hex_valid_and_invalid() {
+        assert_eq!(decode_hex("00ff7a").unwrap(), vec![0x00, 0xff, 0x7a]);
+        assert!(decode_hex("abc").is_err());
+        assert!(decode_hex("zz").is_err());
     }
 }

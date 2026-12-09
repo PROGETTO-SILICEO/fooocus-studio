@@ -869,9 +869,9 @@
         <div id="flux3EditHint" class="queue-meta" style="display:none;font-size:11px;color:#9ecbff;margin-top:2px;">FLUX.3 Image Edit: descrivi nel prompt cosa modificare (lo stile e la scena vengono preservati automaticamente)</div>
       </div>
 
-      <div>
+      <div id="promptWrap">
         <label class="sec-label" for="promptInput">
-          <span>Prompt</span>
+          <span id="lblPrompt">Prompt</span>
           <button id="btnOptimizePrompt" class="btn-opt" type="button" title="Traduci in inglese e aggiungi dettagli fotografici">✨ Ottimizza Prompt</button>
         </label>
         <textarea id="promptInput" placeholder="Scrivi anche in italiano..."></textarea>
@@ -901,19 +901,39 @@
         <select id="videoEngineSelect" style="margin-bottom:10px;">
           <option value="wan21">Wan 2.1 1.3B (Veloce · T2V + VACE)</option>
           <option value="wan22_5b">Wan 2.2 TI2V 5B (Alta Qualità 5B · 480p)</option>
+          <option value="talkinghead">Ampixa TalkingHead (Ritratto Parlante · Veloce)</option>
+          <option value="ditto">DITTO F16 (Ritratto Parlante · Alta Qualità + cuDNN)</option>
         </select>
-        <label class="sec-label" for="durationSelect">
-          <span id="lblDuration">Durata Video (blocchi continui)</span>
-          <span id="durationHint" style="font-weight:400;text-transform:none;">3 blocchi · ~6,0s @ 16fps</span>
-        </label>
-        <select id="durationSelect">
-          <option value="2">2s (1 × 33f)</option>
-          <option value="4">4s (2 × 33f)</option>
-          <option value="6" selected>6s (3 × 33f)</option>
-          <option value="10">10s (5 × 33f)</option>
-          <option value="16">16s (8 × 33f)</option>
-          <option value="20">20s (10 × 33f)</option>
-        </select>
+        <div id="wanDurationWrap">
+          <label class="sec-label" for="durationSelect">
+            <span id="lblDuration">Durata Video (blocchi continui)</span>
+            <span id="durationHint" style="font-weight:400;text-transform:none;">3 blocchi · ~6,0s @ 16fps</span>
+          </label>
+          <select id="durationSelect">
+            <option value="2">2s (1 × 33f)</option>
+            <option value="4">4s (2 × 33f)</option>
+            <option value="6" selected>6s (3 × 33f)</option>
+            <option value="10">10s (5 × 33f)</option>
+            <option value="16">16s (8 × 33f)</option>
+            <option value="20">20s (10 × 33f)</option>
+          </select>
+        </div>
+        <div id="talkingHeadControlsWrap" style="display:none;margin-top:4px;">
+          <div id="thPortraitHint" class="queue-meta" style="font-size:11px;color:#9ecbff;margin-bottom:8px;">Usa il pulsante sopra per caricare un ritratto (o clicca "Anima (6s)" su un ritratto in galleria), poi scegli l'audio qui sotto. Output 25 fps.</div>
+          <label class="sec-label" for="thAudioJobSelect">
+            <span id="lblThAudio">Sorgente Audio (Parlato / Voce)</span>
+            <span id="thAudioHint" style="font-weight:400;text-transform:none;">25 fps · formato ritratto</span>
+          </label>
+          <select id="thAudioJobSelect" style="margin-bottom:8px;"></select>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input id="thAudioUploadInput" type="file" accept=".wav,.mp3,.ogg,.flac,.m4a,audio/*" hidden>
+            <button id="btnUploadAudio" class="btn-secondary" type="button" style="flex:1;justify-content:center;">🎙️ Carica Audio (.wav/.mp3)</button>
+          </div>
+          <div id="thAudioUploadBanner" style="display:none;margin-top:8px;align-items:center;justify-content:space-between;gap:8px;background:var(--blue-soft);border:1px solid rgba(92,164,255,0.4);border-radius:8px;padding:6px 10px;">
+            <span id="thAudioUploadName" style="font-size:11.5px;color:#9ecbff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+            <button id="btnClearThAudioUpload" class="btn-secondary" type="button" style="padding:3px 7px;">✕</button>
+          </div>
+        </div>
       </div>
 
       <div class="audio-only" style="display:none;">
@@ -986,7 +1006,7 @@
         </div>
       </div>
 
-      <div class="visual-only">
+      <div id="presetsWrap" class="visual-only">
         <label class="sec-label"><span id="lblPresets">Preset Rapidi</span><span id="presetSummary">832×1216 · 6 step</span></label>
         <div id="presetsRow" class="presets-row"></div>
       </div>
@@ -1000,7 +1020,7 @@
         <div id="loraList" class="lora-list"></div>
       </details>
 
-      <div class="visual-only">
+      <div id="stylesWrap" class="visual-only">
         <label class="sec-label"><span id="lblStyle">Stile Fooocus</span><span id="selectedStyleLabel">Fotorealistico</span></label>
         <div id="stylesGrid" class="styles-grid"></div>
       </div>
@@ -1008,27 +1028,27 @@
       <details class="adv">
         <summary id="lblAdvSummary">Impostazioni Avanzate (Seed, Risoluzione, Steps, Negative)</summary>
         <div class="adv-grid">
-          <div class="field adv-full visual-only">
+          <div class="field adv-full visual-only non-th-only">
             <label id="lblNeg" for="negInput">Negative Prompt (filtri anatomici auto attivi con CFG &gt; 1.0)</label>
             <input id="negInput" type="text" placeholder="extra limbs, deformed hands, blurry, low quality...">
           </div>
-          <div class="field visual-only">
+          <div class="field visual-only non-th-only">
             <label id="lblWidth" for="widthInput">Larghezza (px)</label>
             <input id="widthInput" type="number" step="32" min="320" max="1280" value="832">
           </div>
-          <div class="field visual-only">
+          <div class="field visual-only non-th-only">
             <label id="lblHeight" for="heightInput">Altezza (px)</label>
             <input id="heightInput" type="number" step="32" min="320" max="1280" value="1216">
           </div>
-          <div class="field visual-only">
+          <div class="field visual-only non-th-only">
             <label id="lblSteps" for="stepsInput">Steps</label>
             <input id="stepsInput" type="number" min="1" max="30" value="6">
           </div>
-          <div class="field visual-only">
+          <div class="field visual-only non-th-only">
             <label id="lblCfg" for="cfgInput">CFG Scale</label>
             <input id="cfgInput" type="number" step="0.5" min="1" max="15" value="2.0">
           </div>
-          <div class="field video-only" style="display:none;">
+          <div class="field video-only wan-only" style="display:none;">
             <label id="lblFrames" for="framesInput">Frame Video (4n+1)</label>
             <select id="framesInput">
               <option value="5">5f</option>
@@ -1037,7 +1057,7 @@
               <option value="33" selected>33f (~2.0s)</option>
             </select>
           </div>
-          <div class="field video-only" style="display:none;">
+          <div class="field video-only wan-only" style="display:none;">
             <label for="fpsInput">FPS</label>
             <input id="fpsInput" type="number" min="8" max="24" value="16">
           </div>
@@ -1086,6 +1106,7 @@
               <select id="muxVideoSelect" style="max-width:210px;padding:6px 8px;font-size:12px;"></select>
               <button id="btnMuxVideo" class="btn-secondary" type="button">Applica a Video</button>
             </div>
+            <button id="btnAnimateWithVoice" class="btn-secondary" type="button" style="display:none;">🗣️ Anima Ritratto con Voce</button>
             <button id="btnAnimatePrompt" class="btn-secondary" type="button">Anima (6s)</button>
             <button id="btnImg2Img" class="btn-secondary" type="button">Modifica / Varia</button>
             <button id="btnReuseParams" class="btn-secondary" type="button">Riusa Parametri</button>
@@ -1229,6 +1250,24 @@ const I18N = {
     wan21Opt: "Wan 2.1 1.3B (Fast · T2V + VACE)",
     wan22ReadyOpt: "Wan 2.2 TI2V 5B (High Quality 5B · 480p)",
     wan22MissingOpt: "Wan 2.2 TI2V 5B (Install in Models & LoRA)",
+    talkingheadReadyOpt: "Ampixa TalkingHead (Talking Portrait · Fast ~1.1 GB VRAM)",
+    talkingheadMissingOpt: "Ampixa TalkingHead (Install in Models & LoRA)",
+    dittoReadyOpt: "DITTO F16 (Talking Portrait · High Quality + cuDNN)",
+    dittoMissingOpt: "DITTO F16 (Install in Models & LoRA)",
+    lblThAudio: "Speech / Audio Track",
+    thPortraitHint: "Upload a portrait above or click \"Animate (6s)\" on any gallery portrait, then pick an audio clip below (25 fps).",
+    thAudioHint: "25 fps · portrait size",
+    uploadAudioBtn: "🎙️ Upload Audio (.wav/.mp3)",
+    thAudioNoneOpt: "-- Select generated audio from gallery --",
+    thPromptPh: "Optional clip title for the gallery (e.g. Serena Presentation)...",
+    thPromptHint: "Optional title · Requires a portrait image and an audio clip",
+    genTalkinghead: "🗣️ Generate Talking Head (Ampixa)",
+    genDitto: "🗣️ Generate Talking Head (DITTO F16)",
+    animateVoiceBtn: "🗣️ Animate Portrait with Voice",
+    toastNeedPortrait: "Select a gallery portrait or upload a photo first.",
+    toastNeedThAudio: "Select a generated audio clip or upload an audio file.",
+    toastQueuedTh: "Ampixa TalkingHead queued!",
+    toastQueuedDitto: "DITTO TalkingHead queued!",
     sa3MusicReadyOpt: "Stable Audio 3 Small Music (Instrumental · ~11s)",
     sa3MusicMissingOpt: "Stable Audio 3 Music (Install in Models & LoRA)",
     sa3SfxReadyOpt: "Stable Audio 3 Small SFX (Sound Effects / Foley)",
@@ -1345,6 +1384,24 @@ const I18N = {
     wan21Opt: "Wan 2.1 1.3B (Veloce · T2V + VACE)",
     wan22ReadyOpt: "Wan 2.2 TI2V 5B (Alta Qualità 5B · 480p)",
     wan22MissingOpt: "Wan 2.2 TI2V 5B (Installa da Modelli & LoRA)",
+    talkingheadReadyOpt: "Ampixa TalkingHead (Ritratto Parlante · Veloce ~1.1 GB VRAM)",
+    talkingheadMissingOpt: "Ampixa TalkingHead (Installa da Modelli & LoRA)",
+    dittoReadyOpt: "DITTO F16 (Ritratto Parlante · Alta Qualità + cuDNN)",
+    dittoMissingOpt: "DITTO F16 (Installa da Modelli & LoRA)",
+    lblThAudio: "Sorgente Audio (Parlato / Voce)",
+    thPortraitHint: "Carica un ritratto qui sopra (o clicca \"Anima (6s)\" da una foto in galleria), poi scegli l'audio qui sotto.",
+    thAudioHint: "25 fps · risoluzione ritratto",
+    uploadAudioBtn: "🎙️ Carica Audio (.wav/.mp3)",
+    thAudioNoneOpt: "-- Scegli un audio dalla galleria --",
+    thPromptPh: "Titolo opzionale per la galleria (es. Presentazione Serena)...",
+    thPromptHint: "Titolo opzionale · Servono un ritratto e una traccia audio",
+    genTalkinghead: "🗣️ Genera Talking Head (Ampixa)",
+    genDitto: "🗣️ Genera Talking Head (DITTO F16)",
+    animateVoiceBtn: "🗣️ Anima Ritratto con Voce",
+    toastNeedPortrait: "Seleziona una foto in galleria o carica un ritratto prima di generare.",
+    toastNeedThAudio: "Seleziona un audio dalla galleria o carica un file audio.",
+    toastQueuedTh: "Ampixa TalkingHead in coda!",
+    toastQueuedDitto: "DITTO TalkingHead in coda!",
     sa3MusicReadyOpt: "Stable Audio 3 Small Music (Strumentale · ~11s)",
     sa3MusicMissingOpt: "Stable Audio 3 Music (Installa da Modelli & LoRA)",
     sa3SfxReadyOpt: "Stable Audio 3 Small SFX (Effetti Sonori / Foley)",
@@ -1454,6 +1511,24 @@ const I18N = {
     wan21Opt: "Wan 2.1 1.3B (Rápido · T2V + VACE)",
     wan22ReadyOpt: "Wan 2.2 TI2V 5B (Alta Calidad 5B · 480p)",
     wan22MissingOpt: "Wan 2.2 TI2V 5B (Instalar en Modelos y LoRA)",
+    talkingheadReadyOpt: "Ampixa TalkingHead (Retrato Hablante · Rápido ~1.1 GB VRAM)",
+    talkingheadMissingOpt: "Ampixa TalkingHead (Instalar en Modelos y LoRA)",
+    dittoReadyOpt: "DITTO F16 (Retrato Hablante · Alta Calidad + cuDNN)",
+    dittoMissingOpt: "DITTO F16 (Instalar en Modelos y LoRA)",
+    lblThAudio: "Fuente de Audio (Voz)",
+    thPortraitHint: "Sube un retrato arriba (o pulsa \"Animar (6s)\" en la galería) y luego elige un audio abajo.",
+    thAudioHint: "25 fps · tamaño del retrato",
+    uploadAudioBtn: "🎙️ Subir Audio (.wav/.mp3)",
+    thAudioNoneOpt: "-- Elige un audio de la galería --",
+    thPromptPh: "Título opcional para la galería (ej. Presentación)...",
+    thPromptHint: "Título opcional · Requiere una foto de retrato y un audio",
+    genTalkinghead: "🗣️ Generar Talking Head (Ampixa)",
+    genDitto: "🗣️ Generar Talking Head (DITTO F16)",
+    animateVoiceBtn: "🗣️ Animar Retrato con Voz",
+    toastNeedPortrait: "Selecciona o sube primero una foto de retrato.",
+    toastNeedThAudio: "Selecciona un audio de la galería o sube un archivo audio.",
+    toastQueuedTh: "¡Ampixa TalkingHead en cola!",
+    toastQueuedDitto: "¡DITTO TalkingHead en cola!",
     sa3MusicReadyOpt: "Stable Audio 3 Small Music (Instrumental · ~11s)",
     sa3MusicMissingOpt: "Stable Audio 3 Music (Instalar en Modelos y LoRA)",
     sa3SfxReadyOpt: "Stable Audio 3 Small SFX (Efectos de Sonido / Foley)",
@@ -1523,6 +1598,8 @@ let state = {
   mode: "image",
   videoEngine: "wan21",
   wan22Ready: false,
+  talkingheadReady: false,
+  dittoReady: false,
   audioEngine: "qwen3_tts",
   audioReady: false,
   sa3MusicReady: false,
@@ -1542,6 +1619,9 @@ let state = {
   activePresetIdx: 0,
   initJobId: null,
   initUploadId: null,
+  thAudioJobId: null,
+  thAudioUploadId: null,
+  thAudioUploadName: "",
   gpuBrokerAvailable: false,
   modelsPollTimer: null
 };
@@ -1567,6 +1647,10 @@ function applyLanguage(lang) {
   el("lblBatch").textContent = tr("lblBatch");
   el("lblVideoEngine").textContent = tr("lblVideoEngine");
   el("lblDuration").textContent = tr("lblDuration");
+  el("lblThAudio").textContent = tr("lblThAudio");
+  el("thPortraitHint").textContent = tr("thPortraitHint");
+  el("thAudioHint").textContent = tr("thAudioHint");
+  el("btnUploadAudio").textContent = tr("uploadAudioBtn");
   el("lblAudioEngine").textContent = tr("lblAudioEngine");
   el("lblAudioDuration").textContent = tr("lblAudioDuration");
   el("lblTtsVoice").textContent = tr("lblTtsVoice");
@@ -1597,6 +1681,7 @@ function applyLanguage(lang) {
   if (el("stageEmptyTitle")) el("stageEmptyTitle").textContent = tr("emptyTitle");
   if (el("stageEmptyDesc")) el("stageEmptyDesc").innerHTML = tr("emptyDesc");
   el("btnAnimatePrompt").textContent = tr("animateBtn");
+  el("btnAnimateWithVoice").textContent = tr("animateVoiceBtn");
   el("btnImg2Img").textContent = tr("img2imgBtn");
   el("btnMuxVideo").textContent = tr("muxBtn");
   el("btnReuseParams").textContent = tr("reuseBtn");
@@ -1615,12 +1700,55 @@ function applyLanguage(lang) {
   if (el("modelsModal").classList.contains("open")) renderModelsModal();
 }
 
+function isTalkingHeadEngine(eng) {
+  return eng === "talkinghead" || eng === "ditto";
+}
+
 function getActivePresets() {
   if (state.mode === "image") return PRESETS.image;
   if (state.mode === "video") {
+    if (isTalkingHeadEngine(state.videoEngine)) return [];
     return state.videoEngine === "wan22_5b" ? PRESETS.video_wan22_5b : PRESETS.video_wan21;
   }
   return [];
+}
+
+function refreshThAudioOptions() {
+  const sel = el("thAudioJobSelect");
+  if (!sel) return;
+  const completedAudio = state.jobs.filter(j => j.mode === "audio" && j.status === "completed");
+  const prev = state.thAudioJobId || sel.value || "";
+  sel.innerHTML = "";
+  const noneOpt = document.createElement("option");
+  noneOpt.value = "";
+  noneOpt.textContent = tr("thAudioNoneOpt");
+  sel.appendChild(noneOpt);
+  completedAudio.forEach(aj => {
+    const opt = document.createElement("option");
+    opt.value = aj.id;
+    const snippet = (aj.prompt || "Audio").replace(/\s+/g, " ").slice(0, 42);
+    const meta = aj.audio_engine === "qwen3_tts"
+      ? "Qwen3-TTS"
+      : aj.audio_engine === "kokoro_tts"
+        ? "Kokoro"
+        : (aj.audio_engine || "Audio");
+    opt.textContent = `${snippet} (${meta})`;
+    sel.appendChild(opt);
+  });
+  if (prev && completedAudio.some(j => j.id === prev)) {
+    sel.value = prev;
+    state.thAudioJobId = prev;
+  } else {
+    sel.value = "";
+    state.thAudioJobId = null;
+  }
+  const banner = el("thAudioUploadBanner");
+  if (state.thAudioUploadId) {
+    el("thAudioUploadName").textContent = state.thAudioUploadName || "Audio caricato";
+    banner.style.display = "flex";
+  } else {
+    banner.style.display = "none";
+  }
 }
 
 function updateVideoEngineOptions() {
@@ -1636,9 +1764,61 @@ function updateVideoEngineOptions() {
       sel.value = "wan21";
     }
   }
-  el("videoEngineBadge").textContent = state.videoEngine === "wan22_5b"
-    ? "Wan 2.2 TI2V 5B"
-    : "Wan 2.1 1.3B";
+  const optTh = sel.querySelector('option[value="talkinghead"]');
+  if (optTh) {
+    optTh.disabled = !state.talkingheadReady;
+    optTh.textContent = state.talkingheadReady ? tr("talkingheadReadyOpt") : tr("talkingheadMissingOpt");
+    if (!state.talkingheadReady && state.videoEngine === "talkinghead") {
+      state.videoEngine = "wan21";
+      sel.value = "wan21";
+    }
+  }
+  const optDitto = sel.querySelector('option[value="ditto"]');
+  if (optDitto) {
+    optDitto.disabled = !state.dittoReady;
+    optDitto.textContent = state.dittoReady ? tr("dittoReadyOpt") : tr("dittoMissingOpt");
+    if (!state.dittoReady && state.videoEngine === "ditto") {
+      state.videoEngine = "wan21";
+      sel.value = "wan21";
+    }
+  }
+
+  const isTh = isTalkingHeadEngine(state.videoEngine);
+  el("videoEngineBadge").textContent = state.videoEngine === "ditto"
+    ? "DITTO F16"
+    : state.videoEngine === "talkinghead"
+      ? "Ampixa TalkingHead"
+      : state.videoEngine === "wan22_5b"
+        ? "Wan 2.2 TI2V 5B"
+        : "Wan 2.1 1.3B";
+
+  if (el("wanDurationWrap")) {
+    el("wanDurationWrap").style.display = isTh ? "none" : "block";
+  }
+  if (el("talkingHeadControlsWrap")) {
+    el("talkingHeadControlsWrap").style.display = isTh ? "block" : "none";
+  }
+  const isVid = state.mode === "video";
+  document.querySelectorAll(".wan-only").forEach(node => {
+    node.style.display = (isVid && !isTh) ? "" : "none";
+  });
+  document.querySelectorAll(".non-th-only").forEach(node => {
+    node.style.display = (state.mode !== "audio" && !(isVid && isTh)) ? "" : "none";
+  });
+  if (el("presetsWrap")) {
+    el("presetsWrap").style.display = (state.mode !== "audio" && !(isVid && isTh)) ? "" : "none";
+  }
+  if (el("stylesWrap")) {
+    el("stylesWrap").style.display = (state.mode !== "audio" && !(isVid && isTh)) ? "" : "none";
+  }
+  if (el("btnOptimizePrompt")) {
+    el("btnOptimizePrompt").style.display = (isVid && isTh) ? "none" : "";
+  }
+  if (isVid) {
+    el("promptInput").placeholder = getAudioPromptPlaceholder();
+    el("promptHint").textContent = getActivePromptHint();
+  }
+  refreshThAudioOptions();
 }
 
 const TTS_VOICES = {
@@ -1680,11 +1860,15 @@ function isTtsAudioEngine(eng) {
 }
 
 function getAudioPromptPlaceholder() {
+  if (state.mode === "video" && isTalkingHeadEngine(state.videoEngine)) return tr("thPromptPh");
   if (state.mode !== "audio") return tr("promptPh");
   return isTtsAudioEngine(state.audioEngine) ? tr("ttsPromptPh") : tr("audioPromptPh");
 }
 
 function getActivePromptHint() {
+  if (state.mode === "video" && isTalkingHeadEngine(state.videoEngine)) {
+    return tr("thPromptHint");
+  }
   if (state.mode === "audio" && isTtsAudioEngine(state.audioEngine)) {
     return tr("ttsPromptHint");
   }
@@ -1783,9 +1967,13 @@ function showToast(msg) {
 
 function updateGenerateLabel() {
   if (state.mode === "video") {
-    el("btnGenerate").textContent = state.videoEngine === "wan22_5b"
-      ? tr("genWan22")
-      : tr("genWan21");
+    el("btnGenerate").textContent = state.videoEngine === "ditto"
+      ? tr("genDitto")
+      : state.videoEngine === "talkinghead"
+        ? tr("genTalkinghead")
+        : state.videoEngine === "wan22_5b"
+          ? tr("genWan22")
+          : tr("genWan21");
     return;
   }
   if (state.mode === "audio") {
@@ -1825,11 +2013,14 @@ function setMode(mode) {
   el("promptInput").placeholder = getAudioPromptPlaceholder();
   el("promptHint").textContent = getActivePromptHint();
   updateImageControlsVisibility();
+  updateVideoEngineOptions();
   updateAudioEngineUI();
   updateGenerateLabel();
   if (mode !== "audio") {
     renderPresets();
-    applyPreset(0);
+    if (!(mode === "video" && isTalkingHeadEngine(state.videoEngine))) {
+      applyPreset(0);
+    }
   }
 }
 
@@ -1899,6 +2090,7 @@ function renderPresets() {
 
 function applyPreset(idx) {
   const list = getActivePresets();
+  if (!list || list.length === 0) return;
   state.activePresetIdx = idx;
   const p = list[idx] || list[0];
   el("widthInput").value = p.w;
@@ -2155,6 +2347,8 @@ async function refreshModels() {
     if (has5b && hasVae22) {
       state.wan22Ready = true;
     }
+    state.talkingheadReady = state.talkingheadReady || state.models.some(m => m.id === "talkinghead_realtime_f16" && m.installed);
+    state.dittoReady = state.dittoReady || state.models.some(m => m.id === "ditto_f16" && m.installed);
     state.sa3MusicReady = state.sa3MusicReady || state.models.some(m => m.id === "sa3_small_music_q8" && m.installed);
     state.sa3SfxReady = state.sa3SfxReady || state.models.some(m => m.id === "sa3_small_sfx_q8" && m.installed);
     state.acestepReady = state.acestepReady || state.models.some(m => m.id === "acestep_15_turbo_q8" && m.installed);
@@ -2270,6 +2464,28 @@ async function uploadPhotoFile(file) {
   }
 }
 
+async function uploadAudioFile(file) {
+  if (!file) return;
+  const fd = new FormData();
+  fd.append("file", file);
+  showToast("Caricamento audio...");
+  try {
+    const res = await fetch("/api/uploads/audio", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "Upload audio fallito");
+      return;
+    }
+    state.thAudioUploadId = data.id;
+    state.thAudioUploadName = file.name || "audio.wav";
+    state.thAudioJobId = null;
+    refreshThAudioOptions();
+    showToast("Audio caricato e pronto per Talking Head!");
+  } catch (_) {
+    showToast("Errore di rete durante l'upload audio.");
+  }
+}
+
 function renderStyles() {
   const grid = el("stylesGrid");
   grid.innerHTML = "";
@@ -2328,6 +2544,7 @@ async function refreshJobs() {
     state.jobs = await res.json();
     renderQueueCard();
     renderGallery();
+    refreshThAudioOptions();
     if (!state.selectedJobId) {
       const firstDone = state.jobs.find(j => j.status === "completed");
       if (firstDone) {
@@ -2470,6 +2687,29 @@ function renderStage(job) {
     muxBar.style.display = "none";
   }
 
+  const animVoiceBtn = el("btnAnimateWithVoice");
+  if (job.mode === "audio" && (state.dittoReady || state.talkingheadReady)) {
+    animVoiceBtn.style.display = "inline-flex";
+    animVoiceBtn.onclick = () => {
+      const targetEngine = state.dittoReady ? "ditto" : "talkinghead";
+      state.videoEngine = targetEngine;
+      el("videoEngineSelect").value = targetEngine;
+      state.thAudioJobId = job.id;
+      state.thAudioUploadId = null;
+      state.thAudioUploadName = "";
+      setMode("video");
+      el("promptInput").value = job.prompt || "";
+      refreshThAudioOptions();
+      if (!(state.initJobId || state.initUploadId)) {
+        showToast(tr("toastNeedPortrait"));
+      } else {
+        showToast("Audio collegato al Talking Head! Premi Genera.");
+      }
+    };
+  } else {
+    animVoiceBtn.style.display = "none";
+  }
+
   el("btnReuseParams").onclick = () => {
     el("promptInput").value = job.prompt || "";
     el("seedInput").value = String(job.seed);
@@ -2509,9 +2749,31 @@ function renderStage(job) {
       }
     }
     if (job.mode === "video" && job.video_engine) {
-      if (job.video_engine !== "wan22_5b" || state.wan22Ready) {
+      const canSelect = (job.video_engine !== "wan22_5b" || state.wan22Ready)
+        && (job.video_engine !== "talkinghead" || state.talkingheadReady)
+        && (job.video_engine !== "ditto" || state.dittoReady);
+      if (canSelect) {
+        setMode("video");
         state.videoEngine = job.video_engine;
         el("videoEngineSelect").value = job.video_engine;
+        if (isTalkingHeadEngine(job.video_engine)) {
+          if (job.init_job_id) {
+            const initJob = state.jobs.find(j => j.id === job.init_job_id);
+            if (initJob) {
+              setInitSource({
+                jobId: initJob.id,
+                thumbUrl: `/api/outputs/${initJob.id}/thumb`,
+                title: "Ritratto ripreso",
+                meta: `${initJob.width}×${initJob.height} · seed ${initJob.seed}`
+              });
+            }
+          }
+          if (job.audio_job_id) {
+            state.thAudioJobId = job.audio_job_id;
+            state.thAudioUploadId = null;
+            state.thAudioUploadName = "";
+          }
+        }
         updateVideoEngineOptions();
         updateGenerateLabel();
         renderPresets();
@@ -2689,8 +2951,9 @@ async function muxAudioIntoVideo(videoJobId, audioJobId) {
 }
 
 async function submitJob() {
-  const prompt = el("promptInput").value.trim();
-  if (!prompt) {
+  const isThVideo = state.mode === "video" && isTalkingHeadEngine(el("videoEngineSelect").value || state.videoEngine);
+  let prompt = el("promptInput").value.trim();
+  if (!prompt && !isThVideo) {
     showToast(tr("toastNeedPrompt"));
     el("promptInput").focus();
     return;
@@ -2701,7 +2964,30 @@ async function submitJob() {
     seed: parseInt(el("seedInput").value, 10),
   };
 
-  if (state.mode === "audio") {
+  if (isThVideo) {
+    const eng = el("videoEngineSelect").value || "talkinghead";
+    if (!state.initJobId && !state.initUploadId) {
+      showToast(tr("toastNeedPortrait"));
+      return;
+    }
+    const selAudioId = el("thAudioJobSelect").value || state.thAudioJobId;
+    if (!selAudioId && !state.thAudioUploadId) {
+      showToast(tr("toastNeedThAudio"));
+      return;
+    }
+    payload.video_engine = eng;
+    if (state.initJobId) payload.init_job_id = state.initJobId;
+    if (state.initUploadId) payload.init_upload_id = state.initUploadId;
+    if (state.thAudioUploadId) {
+      payload.audio_upload_id = state.thAudioUploadId;
+    } else if (selAudioId) {
+      payload.audio_job_id = selAudioId;
+      if (!payload.prompt) {
+        const aj = state.jobs.find(j => j.id === selAudioId);
+        if (aj && aj.prompt) payload.prompt = aj.prompt;
+      }
+    }
+  } else if (state.mode === "audio") {
     const eng = el("audioEngineSelect").value || "qwen3_tts";
     payload.audio_engine = eng;
     if (isTtsAudioEngine(eng)) {
@@ -2726,7 +3012,7 @@ async function submitJob() {
     if (state.initUploadId) payload.init_upload_id = state.initUploadId;
   }
 
-  if (state.mode === "video") {
+  if (state.mode === "video" && !isThVideo) {
     payload.video_engine = el("videoEngineSelect").value || "wan21";
     payload.duration_secs = parseInt(el("durationSelect").value, 10);
     payload.video_frames = parseInt(el("framesInput").value, 10);
@@ -2770,7 +3056,11 @@ async function submitJob() {
         ? tr("toastQueuedImg")
         : state.mode === "audio"
           ? tr("toastQueuedAud")
-          : (state.videoEngine === "wan22_5b" ? tr("toastQueuedW22") : tr("toastQueuedW21"))));
+          : (state.videoEngine === "ditto"
+            ? tr("toastQueuedDitto")
+            : state.videoEngine === "talkinghead"
+              ? tr("toastQueuedTh")
+              : (state.videoEngine === "wan22_5b" ? tr("toastQueuedW22") : tr("toastQueuedW21")))));
     await refreshJobs();
     renderStage(firstJob);
   } catch (_) {
@@ -2804,6 +3094,10 @@ async function deleteJob(id) {
     }
     if (state.initJobId === id) {
       setInitSource(null);
+    }
+    if (state.thAudioJobId === id) {
+      state.thAudioJobId = null;
+      refreshThAudioOptions();
     }
     showToast("Eliminato dalla galleria.");
     await refreshJobs();
@@ -2872,7 +3166,28 @@ async function init() {
     updateVideoEngineOptions();
     updateGenerateLabel();
     renderPresets();
-    applyPreset(0);
+    if (!isTalkingHeadEngine(state.videoEngine)) {
+      applyPreset(0);
+    }
+  };
+  el("thAudioJobSelect").onchange = () => {
+    state.thAudioJobId = el("thAudioJobSelect").value || null;
+    if (state.thAudioJobId) {
+      state.thAudioUploadId = null;
+      state.thAudioUploadName = "";
+      refreshThAudioOptions();
+    }
+  };
+  el("btnUploadAudio").onclick = () => el("thAudioUploadInput").click();
+  el("thAudioUploadInput").onchange = ev => {
+    const f = ev.target.files?.[0];
+    if (f) uploadAudioFile(f);
+    ev.target.value = "";
+  };
+  el("btnClearThAudioUpload").onclick = () => {
+    state.thAudioUploadId = null;
+    state.thAudioUploadName = "";
+    refreshThAudioOptions();
   };
   el("audioEngineSelect").onchange = () => {
     state.audioEngine = el("audioEngineSelect").value || "qwen3_tts";
@@ -2920,6 +3235,8 @@ async function init() {
           const health = await res.json();
           state.gpuBrokerAvailable = Boolean(health.gpu_broker_available);
           state.wan22Ready = Boolean(health.wan22_ready);
+          state.talkingheadReady = Boolean(health.talkinghead_ready);
+          state.dittoReady = Boolean(health.ditto_ready);
           state.audioReady = Boolean(health.audio_ready);
           state.sa3MusicReady = Boolean(health.sa3_music_ready);
           state.sa3SfxReady = Boolean(health.sa3_sfx_ready);

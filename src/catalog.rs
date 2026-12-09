@@ -276,6 +276,32 @@ const CURATED_MODELS: &[CatalogSpec] = &[
         recommended_cfg: None,
         default_weight: None,
     },
+    CatalogSpec {
+        id: "talkinghead_realtime_f16",
+        name: "Ampixa TalkingHead Realtime (Ritratto Parlante · F16)",
+        filename: "talkinghead-realtime-f16.gguf",
+        url: "https://huggingface.co/audio-cpp/TalkingHead-GGUF/resolve/main/talkinghead-realtime-f16.gguf",
+        size_bytes: 195_399_872,
+        kind: ModelKind::VideoEngine,
+        subdir: "",
+        description: "Anima un ritratto con parlato audio in 25 fps (~1.1 GB VRAM). Veloce e leggero, compatibile con GPU CUDA.",
+        recommended_steps: None,
+        recommended_cfg: None,
+        default_weight: None,
+    },
+    CatalogSpec {
+        id: "ditto_f16",
+        name: "DITTO TalkingHead (Ritratto Parlante Alta Fedeltà · F16)",
+        filename: "ditto-f16.gguf",
+        url: "https://huggingface.co/audio-cpp/DITTO-GGUF/resolve/main/ditto-f16.gguf",
+        size_bytes: 1_293_186_816,
+        kind: ModelKind::VideoEngine,
+        subdir: "",
+        description: "Animazione facciale e labiale ad alta fedeltà (50 step DDIM, 25 fps, ~2.5 GB VRAM con cuDNN). Richiede audio.cpp compilato con cuDNN.",
+        recommended_steps: None,
+        recommended_cfg: None,
+        default_weight: None,
+    },
 ];
 
 /// Companion weights stored in `models_dir` that must not appear as image checkpoints.
@@ -752,7 +778,9 @@ mod tests {
 
     #[test]
     fn curated_catalog_has_valid_entries_and_subdirs() {
-        assert_eq!(CURATED_MODELS.len(), 18);
+        assert_eq!(CURATED_MODELS.len(), 20);
+        assert!(CURATED_MODELS.iter().any(|m| m.id == "talkinghead_realtime_f16" && m.kind == ModelKind::VideoEngine));
+        assert!(CURATED_MODELS.iter().any(|m| m.id == "ditto_f16" && m.kind == ModelKind::VideoEngine));
         for spec in CURATED_MODELS {
             assert!(spec.url.starts_with("https://huggingface.co/"));
             match spec.kind {

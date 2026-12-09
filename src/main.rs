@@ -106,6 +106,8 @@ struct HealthResponse {
     qwen3_tts_ready: bool,
     kokoro_tts_ready: bool,
     audio_ready: bool,
+    talkinghead_ready: bool,
+    ditto_ready: bool,
     gpu_broker_available: bool,
     llm_optimizer_configured: bool,
     models_ready: bool,
@@ -181,6 +183,11 @@ async fn main() {
             post(api_upload_image).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
         )
         .route("/api/uploads/:id", get(api_get_upload))
+        .route(
+            "/api/uploads/audio",
+            post(api_upload_audio).layer(DefaultBodyLimit::max(26 * 1024 * 1024)),
+        )
+        .route("/api/uploads/audio/:id", get(api_get_audio_upload))
         .route("/api/jobs", get(api_list_jobs).post(api_create_job))
         .route("/api/jobs/batch", post(api_create_batch))
         .route("/api/jobs/:id", get(api_get_job).delete(api_delete_job))
@@ -306,6 +313,14 @@ async fn api_health(State(state): State<AppState>) -> Json<HealthResponse> {
         .is_file();
     let audio_ready = audio_cli_exists
         && (sa3_music_ready || sa3_sfx_ready || acestep_ready || qwen3_tts_ready || kokoro_tts_ready);
+    let talkinghead_ready = audio_cli_exists
+        && state
+            .cfg
+            .models_dir
+            .join("talkinghead-realtime-f16.gguf")
+            .is_file();
+    let ditto_ready = audio_cli_exists
+        && state.cfg.models_dir.join("ditto-f16.gguf").is_file();
     let gpu_broker_available = state.cfg.gpu_broker.as_ref().is_some_and(|p| p.is_file());
     let llm_optimizer_configured = state.optimizer.is_configured();
 
@@ -326,6 +341,8 @@ async fn api_health(State(state): State<AppState>) -> Json<HealthResponse> {
         qwen3_tts_ready,
         kokoro_tts_ready,
         audio_ready,
+        talkinghead_ready,
+        ditto_ready,
         gpu_broker_available,
         llm_optimizer_configured,
         models_ready: image_ready && (video_ready || wan22_ready),
@@ -444,6 +461,87 @@ async fn api_get_upload(
             StatusCode::NOT_FOUND,
             Json(ErrorBody {
                 error: "Immagine caricata non trovata.".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    serve_file_with_ranges(&path, mime, &headers).await
+}
+
+async fn api_upload_audio(State(state): State<AppState>, mut multipart: Multipart) -> Response {
+    loop {
+        match multipart.next_field().await {
+            Ok(Some(field)) => {
+                if field.name() == Some("file") || field.name().is_some() {
+                    let filename_hint = field.file_name().map(str::to_string);
+                    let bytes = match field.bytes().await {
+                        Ok(b) => b,
+                        Err(e) => {
+                            return (
+                                StatusCode::BAD_REQUEST,
+                                Json(ErrorBody {
+                                    error: format!("Lettura file audio fallita: {e}"),
+                                }),
+                            )
+                                .into_response();
+                        }
+                    };
+                    return match state
+                        .queue
+                        .save_audio_upload(&bytes, filename_hint.as_deref())
+                        .await
+                    {
+                        Ok((id, mime)) => (
+                            StatusCode::CREATED,
+                            Json(UploadResponse {
+                                id,
+                                mime,
+                                preview_url: format!("/api/uploads/audio/{id}"),
+                            }),
+                        )
+                            .into_response(),
+                        Err(err) => {
+                            (StatusCode::BAD_REQUEST, Json(ErrorBody { error: err }))
+                                .into_response()
+                        }
+                    };
+                }
+            }
+            Ok(None) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(ErrorBody {
+                        error: "Nessun file audio ricevuto nel form multipart.".to_string(),
+                    }),
+                )
+                    .into_response();
+            }
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(ErrorBody {
+                        error: format!("Errore multipart: {e}"),
+                    }),
+                )
+                    .into_response();
+            }
+        }
+    }
+}
+
+async fn api_get_audio_upload(
+    State(state): State<AppState>,
+    AxumPath(raw_id): AxumPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    let Ok(id) = Uuid::parse_str(&raw_id) else {
+        return invalid_id_response("ID upload audio non valido.");
+    };
+    let Some((path, mime)) = state.queue.resolve_audio_upload_path(id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(ErrorBody {
+                error: "File audio caricato non trovato.".to_string(),
             }),
         )
             .into_response();
